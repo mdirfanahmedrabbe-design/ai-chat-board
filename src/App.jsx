@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {FREE_MODELS,KEY_PROVIDERS,SERVER_PROVIDERS,serverProviders,ask,askRaw,askVision,maskKey,BASE_SYSTEM} from './ai.js';
+import {FREE_MODELS,KEY_PROVIDERS,SERVER_PROVIDERS,serverProviders,ask,askRaw,askVision,maskKey,BASE_SYSTEM,correctBengali} from './ai.js';
 import {processFile} from './files.js';
 import {loadMemory,saveMemory,addNote,deleteNote,learnFromText,memoryPrompt,searchNotes,exportMemory,importMemory,notesFromSummary} from './memory.js';
 import {fetchCloudMemory,pushCloudMemory,deleteCloudMemory,mergeCloud} from './cloud.js';
@@ -12,6 +12,7 @@ import {testToken,testServer} from './github.js';
 import {composioStatus} from './composio.js';
 import {imageUrl,isImageRequest,extractMedia} from './media.js';
 import {extractUrls,classifyUrl,openLink,linkContext,linkQuestion} from './link.js';
+import {REFERENCE_VIDEOS,collectReference,analysisPrompt,fallbackAnalysis,teamDiscussion,discussionPrompt,wantsCaptions} from './watch.js';
 import {calc,isCalcRequest,qrUrl,isQrRequest,genPassword,isPasswordRequest,
   palette,randomBaseColor,isPaletteRequest,translateFree,isTranslateRequest} from './tools.js';
 const Tools=React.lazy(()=>import('./Tools.jsx'));
@@ -19,7 +20,8 @@ const Training=React.lazy(()=>import('./Training.jsx'));
 const Composio=React.lazy(()=>import('./Composio.jsx'));
 import {makeVoice,pickVoicePreset,voiceTextFrom,isVoiceRequest,VOICE_PRESETS,
   renderScenesVideo,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
-  isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest} from './studio.js';
+  isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest,
+  VILLAGE_STYLE,useVillageStyle,applyVillageStyle,villageStoryboardPrompt} from './studio.js';
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 export default function App(){
   const [chats,setChats]=useState(()=>load('acb.chats',[]));
@@ -140,21 +142,60 @@ export default function App(){
     const v=await makeVoice(text,preset);
     pushDone(c,{role:'assistant',content:'🎙 ভয়েস তৈরি হয়েছে ('+preset.label+')। নিচে শুনুন'+(v.downloadable?', ডাউনলোডও করা যাবে।':''),audio:v.url,by:v.by,expert:'🎨 অডিও ও ভয়েস শিল্পী'});
   }
-  async function doMakeVideo(c,q){
+
+  // v3.8: agents WATCH references (frames+metadata+transcript attempt),
+  // analyse with vision, save to memory/training, discuss, then render.
+  async function watchReferences(urls){
+    const analyses=[];
+    for(const url of urls.slice(0,3)){
+      setBusyLabel('👀 এজেন্টরা রেফারেন্স ভিডিও দেখছে…');
+      const ref=await collectReference(url);
+      let analysis='';
+      if(ref.frames?.length){
+        try{const v=await askVision(ref.frames,analysisPrompt(ref));analysis=correctBengali(v.text)}catch{}
+      }
+      if(!analysis)analysis=fallbackAnalysis(ref);
+      analyses.push({...ref,analysis});
+      setMemory(m=>addNote(m,'রেফারেন্স ভিডিও দেখা হয়েছে: '+(ref.title||url)+' — '+analysis.replace(/\n+/g,' ').slice(0,420),'শেখা','রেফারেন্স: '+url));
+      setTrainingLog(prev=>[{url,title:ref.title||url,summary:analysis,at:new Date().toISOString()},...prev].slice(0,50));
+    }
+    return analyses;
+  }
+  async function showDiscussion(c,analyses,scenes,captions){
+    let text=teamDiscussion({analyses,scenes,captions});
+    try{
+      const {text:llm}=await askRaw([{role:'user',content:discussionPrompt(analyses,scenes)}],
+        {choice,keys,system:'তুমি ভিডিও টিমের কোঅর্ডিনেটর। শুদ্ধ বাংলায় টিমের আলোচনা লেখো।'});
+      if(llm&&llm.length>120)text='👥 এজেন্টদের আলোচনা:\n'+correctBengali(llm);
+    }catch{}
+    pushDone(c,{role:'assistant',content:text,by:'ভিডিও টিম',expert:'👥 কোঅর্ডিনেটর ও পরিচালক'});
+  }
+  async function doMakeVideo(c,q,refUrls=null){
+    const village=useVillageStyle(q);
     const preset=pickVoicePreset(q);
-    setBusyLabel('🎬 ভিডিওর দৃশ্য সাজানো হচ্ছে…');
+    setBusyLabel(village?'🏡 বাংলা গ্রাম কার্টুন গল্পের দৃশ্য সাজানো হচ্ছে…':'🎬 ভিডিওর দৃশ্য সাজানো হচ্ছে…');
+    const captions=wantsCaptions(q);
+    const analyses=await watchReferences(refUrls?.length?refUrls:REFERENCE_VIDEOS.map(r=>r.url));
     let scenes=scenesFromText(q);
     try{ // AI storyboard upgrade (falls back to local split)
-      const {text}=await askRaw([{role:'user',content:'এই লেখা থেকে কার্টুন ভিডিওর storyboard JSON তালিকা দাও। প্রতিটা দৃশ্য: {"title":"","description":"","dialogue":"বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","action":"হাঁটে/কথা বলে"}। সর্বোচ্চ 6 দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q}],
+      const refNote='\n\nরেফারেন্স বিশ্লেষণ (এজেন্টরা দেখেছে, একই ধরনে নিজের বদলানো কাজ, ক্যাপশন নয়, ক্যারেক্টার হাঁটবে/কথা বলবে/মুখ নড়বে):\n'+analyses.map(a=>'- '+(a.title||a.url)+': '+String(a.analysis).slice(0,500)).join('\n');
+      const {text}=await askRaw([{role:'user',content:(village?villageStoryboardPrompt(q)
+        :'এই লেখা থেকে কার্টুন ভিডিওর storyboard JSON তালিকা দাও। প্রতিটা দৃশ্য: {"title":"","description":"","dialogue":"বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","action":"হাঁটে/কথা বলে/হাত নাড়ে/বসে/খায়"}। সর্বোচ্চ 6 দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q)+refNote}],
         {choice,keys,system:'তুমি ভিডিও এডিটিং বিশেষজ্ঞ। শুধু JSON তালিকা দাও। সব ক্যারেক্টার মুসলিম: মেয়েরা হিজাব, ছেলেরা পাঞ্জাবি-টুপি।'});
-      scenes=parseStoryboard(text,scenes).map((sc,i)=>({...sc,
-        bgPrompt:'beautiful Bangladesh village cartoon background, '+(sc.text||sc.dialogue).slice(0,70)}));
+      scenes=parseStoryboard(text,scenes);
+      if(village)scenes=applyVillageStyle(scenes,q);
+      else scenes=scenes.map(sc=>({...sc,bgPrompt:'beautiful Bangladesh village cartoon background, '+(sc.text||sc.dialogue).slice(0,70)}));
     }catch{}
     const aspect=/9:16|খাড়া|reels|শর্টস/i.test(q)?'9:16':/1:1|বর্গ/i.test(q)?'1:1':'16:9';
     if(charLib[0])scenes=scenes.map(sc=>({...sc,characterImg:charLib[0].url,character:charLib[0].name}));
     if(bgLib[0])scenes=scenes.map(sc=>({...sc,bgImg:bgLib[0].url}));
-    const r=await renderScenesVideo(scenes,{aspect,preset,onProgress:setBusyLabel});
-    pushDone(c,{role:'assistant',content:'🎬 ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য, ভয়েস+সাবটাইটেলসহ)। নিচে দেখুন ও ডাউনলোড করুন।',video:r.url,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
+    await showDiscussion(c,analyses,scenes,captions);
+    const r=await renderScenesVideo(scenes,{aspect,preset,captions,onProgress:setBusyLabel});
+    pushDone(c,{role:'assistant',content:(village
+      ?'🏡 '+VILLAGE_STYLE.name_bn+' স্টাইলে ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)। গ্রামের বাড়ি-পুকুর-ক্ষেতের ব্যাকগ্রাউন্ড, মুসলিম গ্রামবাসী ক্যারেক্টার, উষ্ণ মেয়ের ভয়েসওভার + সংলাপ ভয়েসসহ, ক্যাপশন ছাড়া। প্রতিটা ক্যারেক্টার হাঁটে, কথা বললে মুখ নড়ে, হাত নাড়ে। এটা নিজের বদলানো মৌলিক কাজ, কোনো চ্যানেলের হুবহু কপি নয়।'
+      :'🎬 ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য, ভয়েসসহ, ক্যাপশন ছাড়া, মুভিং-টকিং ক্যারেক্টারসহ)।')
+      +' নিচে দেখুন ও ডাউনলোড করুন। ক্যারেক্টার/ব্যাকগ্রাউন্ড বদলাতে বলুন: "ক্যারেক্টার বানাও" বা "ব্যাকগ্রাউন্ড বানাও" — অপশন ছবি থেকে বাছতে পারবেন।',
+      video:r.url,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
   }
   async function doEditVideo(c,q,att){
     if(!att?.file)throw new Error('আগে 📎 দিয়ে ভিডিও আপলোড করুন, তারপর বলুন কী এডিট করব');
@@ -180,17 +221,19 @@ export default function App(){
     if(!scenes)scenes=(att.frames||[1,2,3]).slice(0,6).map((f,i)=>({
       title:i===0?'🎬 আমার কার্টুন':'',text:'দৃশ্য '+(i+1),dialogue:'চলো, গল্পটা এগিয়ে নিই!',
       character:CHARACTERS[i%10].name,action:i%2?'হাঁটে':'কথা বলে',hue:190+i*18,seconds:4.5}));
-    const preset=pickVoicePreset(q);
-    const r=await renderScenesVideo(scenes,{preset,onProgress:setBusyLabel});
+    if(useVillageStyle(q))scenes=applyVillageStyle(scenes,q);
+    const preset=pickVoicePreset(q); const captions=wantsCaptions(q);
+    await showDiscussion(c,[{title:att.name||'আপলোড করা ভিডিও',url:'',analysis:'আপলোড করা ভিডিওর ফ্রেম দেখে দৃশ্য সাজানো হয়েছে।'}],scenes,captions);
+    const r=await renderScenesVideo(scenes,{preset,captions,onProgress:setBusyLabel});
     pushDone(c,{role:'assistant',
-      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস+সাবটাইটেল আছে, নিচে দেখুন ও ডাউনলোড করুন।',
+      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস আছে, ক্যাপশন নেই, ক্যারেক্টার হাঁটে ও মুখ নেড়ে কথা বলে — নিচে দেখুন ও ডাউনলোড করুন।',
       video:r.url,by:'কার্টুন স্টুডিও',expert:'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ'});
   }
   function doPropose(c,q,kind){
-    const desc=q.replace(/ক্যারেক্টার\s*(বানাও|তৈরি করো|দাও|বাছাই)|ব্যাকগ্রাউন্ড\s*(বানাও|তৈরি করো|দাও|বাছাই)|character|background/gi,' ').trim()||(kind==='character'?'একজন মুসলিম কার্টুন ক্যারেক্টার':'বাংলাদেশের গ্রামের দৃশ্য');
+    const desc=q.replace(/ক্যারেক্টার\s*(বানাও|তৈরি করো|দাও|বাছাই)|ব্যাকগ্রাউন্ড\s*(বানাও|তৈরি করো|দাও|বাছাই)|character|background/gi,' ').trim()||(kind==='character'?'Bengali village Muslim family member, 2D cartoon':'');
     const cands=kind==='character'?characterCandidates(desc,4):backgroundCandidates(desc,4);
     pushDone(c,{role:'assistant',
-      content:(kind==='character'?'🎭 ক্যারেক্টারের ৪টা অপশন বানালাম':'🖼 ব্যাকগ্রাউন্ডের ৪টা অপশন বানালাম')+' — পছন্দের নম্বরে চাপ দিন। বাছাই হলে লাইব্রেরিতে সেভ হবে'+(pendingVideo?' এবং সেইটা দিয়ে ভিডিও বানাব।':'।'),
+      content:(kind==='character'?'🎭 বাংলা গ্রাম কার্টুন স্টাইলে ক্যারেক্টারের ৪টা অপশন বানালাম':'🖼 বাংলা গ্রাম কার্টুন স্টাইলে ব্যাকগ্রাউন্ডের ৪টা অপশন বানালাম (বাড়ি-উঠান/পুকুর/ক্ষেত/রান্নাঘর…)')+' — পছন্দের নম্বরে চাপ দিন। বাছাই হলে লাইব্রেরিতে সেভ হবে'+(pendingVideo?' এবং সেইটা দিয়ে ভিডিও বানাব।':'।'),
       candidates:cands,by:'ছবি AI',expert:kind==='character'?'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ':'🎨 গ্রাফিক ডিজাইনার'});
   }
   async function pickCandidate(cand){
@@ -210,7 +253,7 @@ export default function App(){
   // transcript — then AI answers from its real content.
   async function doLink(c,q,urls){
     const url=urls[0];
-    setBusyLabel('🔗 লিংক খুলে দেখছি…');
+    setBusyLabel('🔗 লিংক খুলছি…');
     const r=await openLink(url);
     const question=linkQuestion(q,url);
     const card={kind:r.kind,url:r.url,finalUrl:r.finalUrl,title:r.title,
@@ -237,7 +280,7 @@ export default function App(){
         [{role:'user',content:linkContext(r)+'\n\nব্যবহারকারীর প্রশ্ন: '+question}],
         {choice:choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice,
          keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,question)
-           +'\nশুধু লিংকের তথ্য থেকেই উত্তর দাও, বাইরের আন্দাজ নয়। যা পাওয়া যায়নি সৎভাবে জানাও।',
+           +'\nশুধু লিংকের তথ্য থেকেই উত্তর দাও, বাইরের আন্দাজ নয়। যা পাওয়া যায়নি সৎভাবে জানাও। কখনো বলবে না লিংক খুলতে বা ব্রাউজ করতে পারো না — অ্যাপ লিংক খুলে তথ্য দিয়েছে।',
          onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
       answer=res.text;by=res.by;ms=res.ms;
     }
@@ -254,25 +297,25 @@ export default function App(){
       linkContext(r)+'\n\nএই টিউটোরিয়াল থেকে শেখার মতো মূল শিক্ষা বাংলায় পয়েন্ট আকারে লেখো (সর্বোচ্চ ৮ পয়েন্ট), যাতে পরে কাজে ব্যবহার করা যায়। শুধু পয়েন্টগুলো দাও।'}],
       {choice,keys,system:'তুমি ট্রেনিং শিক্ষক। টিউটোরিয়াল থেকে কাজের শিক্ষা বের করো।',
        onStatus:(id,st)=>setStatus(p=>({...p,[id]:st}))});
-    const title=r.title||url;
-    setMemory(m=>addNote(m,'শেখা টিউটোরিয়াল: '+title+' — '+text.replace(/\n+/g,' ').slice(0,500),
+    const title=r.title||url; const lesson=correctBengali(text);
+    setMemory(m=>addNote(m,'শেখা টিউটোরিয়াল: '+title+' — '+lesson.replace(/\n+/g,' ').slice(0,500),
       'শেখা','টিউটোরিয়াল: '+url));
-    setTrainingLog(prev=>[{url,title,summary:text,at:new Date().toISOString()},...prev].slice(0,50));
-    return '🎓 শেখা হয়েছে ('+by+'): '+title+'\n'+text+'\n✅ মেমোরিতে (ক্লাউডসহ) সেভ হয়েছে — পরের কাজে এজেন্টরা এটা ব্যবহার করবে।';
+    setTrainingLog(prev=>[{url,title,summary:lesson,at:new Date().toISOString()},...prev].slice(0,50));
+    return '🎓 শেখা হয়েছে ('+by+'): '+title+'\n'+lesson+'\n✅ মেমোরিতে (ক্লাউডসহ) সেভ হয়েছে — পরের কাজে এজেন্টরা এটা ব্যবহার করবে।';
   }
   async function summarizeText(text){
     const {text:out}=await askRaw([{role:'user',content:
       'এই লেখার সারসংক্ষেপ বাংলায় দাও: প্রথমে ২-৩ লাইনে মূল কথা, তারপর পয়েন্ট আকারে গুরুত্বপূর্ণ তথ্য।\n\n'+String(text).slice(0,12000)}],
       {choice,keys,system:'তুমি সারসংক্ষেপ বিশেষজ্ঞ। সহজ বাংলায় লেখো।',
        onStatus:(id,st)=>setStatus(p=>({...p,[id]:st}))});
-    return out;
+    return correctBengali(out);
   }
   async function translateFallback(text,from,to){
     const names={bn:'বাংলা',en:'English',ar:'আরবি',hi:'হিন্দি',ur:'উর্দু'};
     const {text:out}=await askRaw([{role:'user',content:
       `এই লেখা ${names[from]||from} থেকে ${names[to]||to} ভাষায় অনুবাদ করো। শুধু অনুবাদটাই দাও:\n\n${text}`}],
       {choice,keys,system:'তুমি অনুবাদক। শুধু অনুবাদ দাও, ব্যাখ্যা নয়।'});
-    return out;
+    return correctBengali(out);
   }
   async function send(){
     const q=input.trim(); if((!q&&!attach)||busy)return; setInput(''); setBusy(true); if(q)setMemory(m=>learnFromText(m,q));
@@ -288,6 +331,34 @@ export default function App(){
         const learned=await learnFromLink(urls[0]);
         pushDone(withQ,{role:'assistant',content:learned,by:'ট্রেনিং',expert:'📚 ট্রেনিং লাইব্রেরি'});
         return;
+      }
+      // 🔗 ANY link MUST open before LLM/tool commands (v3.6.1 fix).
+      // "আবার চেষ্টা করো" with no URL re-opens the last link in this chat.
+      let linkUrls=urls;
+      if(!linkUrls.length&&!att&&/আবার\s*(চেষ্টা|খোল|দেখ)|retry|try again/i.test(q)){
+        for(let i=withQ.msgs.length-2;i>=0;i--){
+          const u=extractUrls(withQ.msgs[i].content||'');
+          if(u.length){linkUrls=u;break}
+        }
+      }
+      if(linkUrls.length&&!att&&(isVideoMakeRequest(q)||isRecreateRequest(q))){
+        await doMakeVideo(withQ,q,linkUrls);return;
+      }
+      if(linkUrls.length&&!att&&!isQrRequest(q)){
+        if(classifyUrl(linkUrls[0]).kind==='video'&&(isRecreateRequest(q)||isEditRequest(q))){
+          try{
+            setBusyLabel('🎬 লিংকের ভিডিও নামানো হচ্ছে…');
+            const resp=await fetch(linkUrls[0]);
+            if(!resp.ok)throw new Error('HTTP '+resp.status);
+            const blob=await resp.blob();
+            if(blob.size>80*1024*1024)throw new Error('ভিডিও অনেক বড়');
+            const att2=await processFile(new File([blob],'link-video.mp4',{type:blob.type||'video/mp4'}));
+            if(isRecreateRequest(q))await doRecreate(withQ,q,att2);
+            else await doEditVideo(withQ,q,att2);
+            return;
+          }catch{/* download blocked: link reader below still opens it */}
+        }
+        await doLink(withQ,q,linkUrls);return;
       }
       // 🧰 tool chat commands
       if(!att&&isCalcRequest(q)){
@@ -331,23 +402,6 @@ export default function App(){
         pushDone(withQ,{role:'assistant',content:'🧰 টুলস স্ক্রিন খুলে দিয়েছি — ছবি এডিটর, PDF, QR, ক্যালকুলেটর, নোট, কাজের তালিকা সহ ১৪টা টুল আছে।',
           by:'টুলস',expert:'🧰 টুলস'});return;
       }
-      if(urls.length&&!att){
-        // direct video link + edit/recreate order: download and use studio
-        if(classifyUrl(urls[0]).kind==='video'&&(isRecreateRequest(q)||isEditRequest(q))){
-          try{
-            setBusyLabel('🎬 লিংকের ভিডিও নামানো হচ্ছে…');
-            const resp=await fetch(urls[0]);
-            if(!resp.ok)throw new Error('HTTP '+resp.status);
-            const blob=await resp.blob();
-            if(blob.size>80*1024*1024)throw new Error('ভিডিও অনেক বড়');
-            const att2=await processFile(new File([blob],'link-video.mp4',{type:blob.type||'video/mp4'}));
-            if(isRecreateRequest(q))await doRecreate(withQ,q,att2);
-            else await doEditVideo(withQ,q,att2);
-            return;
-          }catch{/* download blocked: link reader below still opens it */}
-        }
-        await doLink(withQ,q,urls);return;
-      }
       if(att?.kind==='video'&&isRecreateRequest(q)){await doRecreate(withQ,q,att);return}
       if(att?.kind==='video'&&(isEditRequest(q)||isVideoMakeRequest(q))){await doEditVideo(withQ,q,att);return}
       if(!att&&isCharacterRequest(q)){if(isVideoMakeRequest(q))setPendingVideo(q);doPropose(withQ,q,'character');return}
@@ -372,7 +426,7 @@ export default function App(){
       const expert=pickExpert(q||att?.summary||'');
       const expertChoice=choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice;
       let know=''; try{know=(await import('./knowledge.js')).knowledgePrompt(q)}catch{}
-      const {text,by,ms}=cached?{...cached,by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
+      const {text,by,ms}=cached?{...cached,text:correctBengali(cached.text),by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
       if(!cached&&!att&&q.length<200)try{localStorage.setItem(cacheKey,JSON.stringify({text,by}))}catch{}
       const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:text,by,ms,expert:expert.emoji+' '+expert.name_bn}]};
       setChats(prev=>[done,...prev.filter(x=>x.id!==c.id)]);
@@ -646,10 +700,10 @@ export default function App(){
         onUseLesson={l=>{setGoal(l.title+' — এই পাঠ অনুযায়ী আমার কাজটা করে দাও');setView('agent')}}/></React.Suspense>}
     {view==='chat'&&<>
       <main className="msgs">
-        {!msgs.length&&<div className="welcome"><h2>কী জানতে চান?</h2><p>গল্প, পড়াশোনা, ব্যবসা, লেখা, কোড, ভিডিও, ভয়েস — সব করুন। যেকোনো লিংক (ওয়েবসাইট, YouTube, Facebook, TikTok, ছবি, ভিডিও, PDF) পাঠালেই খুলে দেখে উত্তর দেব। কোনো key লাগবে না।</p>
+        {!msgs.length&&<div className="welcome"><h2>কী জানতে চান?</h2><p>গল্প, পড়াশোনা, ব্যবসা, লেখা, কোড, ভয়েস — সব করুন। "ভিডিও বানাও" বললেই 🏡 বাংলা গ্রাম কার্টুন গল্প স্টাইলে ভিডিও হবে। যেকোনো লিংক (ওয়েবসাইট, YouTube, Facebook, TikTok, ছবি, ভিডিও, PDF) পাঠালেই খুলে দেখে উত্তর দেব। কোনো key লাগবে না।</p>
         <button className="chip" onClick={()=>setView('tools')}>🧰 সব টুলস দেখুন</button>
         <button className="chip" onClick={()=>setView('training')}>📚 ট্রেনিং লাইব্রেরি</button>
-        {['বাংলায় একটা ছোট গল্প লিখুন','🔗 যেকোনো লিংক এখানে বসান — খুলে দেখে বলব ভেতরে কী আছে','ছবি বানাও: গ্রামের মাঠে পাঞ্জাবি-টুপি পরা ছেলে, কার্টুন স্টাইল','ভিডিও বানাও: রফিক মাঠে খেলতে গেল। সন্ধ্যায় বাড়ি ফিরে মাকে সব বলল।','ক্যারেক্টার বানাও: হিজাব পরা মিষ্টি মেয়ে কার্টুন','ভয়েস বানাও: আসসালামু আলাইকুম, আমি আপনার সহকারী','অ্যাপের ডিজাইন সাজাও — আমার অ্যাপটা কেমন হবে, রঙ/পেজ/বাটন সাজিয়ে অপশন দাও','মডেল বাছাই — কোন মডেল/ধরন ভালো হবে, সুবিধা-অসুবিধাসহ বুঝিয়ে দাও'].map(s=><button key={s} className="chip" onClick={()=>setInput(s)}>{s}</button>)}</div>}
+        {['বাংলায় একটা ছোট গল্প লিখুন','🔗 যেকোনো লিংক এখানে বসান — খুলে দেখে বলব ভেতরে কী আছে','ছবি বানাও: গ্রামের মাঠে পাঞ্জাবি-টুপি পরা ছেলে, কার্টুন স্টাইল','ভিডিও বানাও: গরিব বউয়ের ভালো মন — গ্রামের পরিবারের গল্প, শেষে শিক্ষা','ক্যারেক্টার বানাও: হিজাব পরা মিষ্টি মেয়ে কার্টুন','ভয়েস বানাও: আসসালামু আলাইকুম, আমি আপনার সহকারী','অ্যাপের ডিজাইন সাজাও — আমার অ্যাপটা কেমন হবে, রঙ/পেজ/বাটন সাজিয়ে অপশন দাও','মডেল বাছাই — কোন মডেল/ধরন ভালো হবে, সুবিধা-অসুবিধাসহ বুঝিয়ে দাও'].map(s=><button key={s} className="chip" onClick={()=>setInput(s)}>{s}</button>)}</div>}
         {msgs.map((m,i)=><div key={i} className={'msg '+m.role}><div className="bubble">{m.content}
           {m.file&&<div className="filecard">{m.file.summary}
             {!!m.file.frames?.length&&<div className="frames">{m.file.frames.map((f,j)=><img key={j} src={f} alt="ফ্রেম" onClick={()=>setFullImg(f)}/>)}</div>}</div>}

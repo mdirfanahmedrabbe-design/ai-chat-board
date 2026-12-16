@@ -2,6 +2,7 @@
 // expert work (best model per role) -> coordinator merges professional output.
 import {askRaw} from './ai.js';
 import {pickTeam,MODEL_PREFS} from './experts.js';
+import {correctBengali} from './spell.js';
 
 export function localDivision(task,team){
   return team.filter(e=>e.name_en!=='Coordinator Planner').map(e=>({
@@ -66,7 +67,7 @@ export async function runTeam({task,keys={},choice='auto',rules='',memoryText=''
          onSwitch:(prev,next)=>onLog?.({kind:'switch',
            text:`🔄 ${e.name_bn}: ${prev}-এর লিমিট শেষ, ${next} সেখান থেকেই শুরু করল`})});
       onLog?.({kind:'done',text:`✅ ${e.emoji} ${e.name_bn} শেষ (${r.by})`});
-      return {...st,text:r.text,by:r.by,expert:e};
+      return {...st,text:correctBengali(r.text),by:r.by,expert:e};
     }catch(err){
       onLog?.({kind:'error',text:`⚠️ ${e.name_bn}: ${err.message}`});
       return {...st,text:'',by:'',expert:e,error:err.message};
@@ -80,10 +81,10 @@ export async function runTeam({task,keys={},choice='auto',rules='',memoryText=''
     const r=await askRaw([{role:'user',content:
       `মূল কাজ: ${task}\n\nটিমের অংশগুলো:\n`+
       ok.map(p=>`## ${p.expert.name_bn} — ${p.title}\n${p.text.slice(0,1800)}`).join('\n\n')+
-      `\n\nসব মিলিয়ে একটা পেশাদার, সম্পূর্ণ চূড়ান্ত উত্তর বাংলায় সাজাও। শিরোনাম ও পয়েন্ট ব্যবহার করো, পুনরাবৃত্তি বাদ দাও, শেষে "পরবর্তী ধাপ" দাও।`}],
+      `\n\nসব মিলিয়ে একটা পেশাদার, সম্পূর্ণ চূড়ান্ত উত্তর শুদ্ধ বানানের বাংলায় সাজাও (হইছে নয় হয়েছে, কিভাবে নয় কীভাবে)। শিরোনাম ও পয়েন্ট ব্যবহার করো, পুনরাবৃত্তি বাদ দাও, শেষে "পরবর্তী ধাপ" দাও।`}],
       {keys,choice:MODEL_PREFS.reasoning[0],noRace:true,onStatus,
        system:coordinator.system+memoryText});
-    final=r.text;
+    final=correctBengali(r.text);
   }catch{
     final=ok.map(p=>`## ${p.expert.emoji} ${p.expert.name_bn} — ${p.title}\n${p.text}`).join('\n\n');
   }

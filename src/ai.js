@@ -1,5 +1,7 @@
 // Free LLM rotation — no key needed by default. Server providers (keys in Cloudflare) auto-join.
 import {SERVER_PROVIDERS} from './providers.js';
+import {BENGALI_RULES,correctBengali,needsProofread} from './spell.js';
+export {BENGALI_RULES,correctBengali};
 export {SERVER_PROVIDERS};
 export const LLM_PROXY='https://ai-chat-llm.mdrabbekhan00.workers.dev';
 export const APP_KEY='bca9619605f8816bf3b38597b09a11b1762d68bc51a29f62';
@@ -69,7 +71,7 @@ export const KEY_PROVIDERS = {
   ai21:{label:'AI21',url:'https://api.ai21.com/studio/v1/chat/completions',keyUrl:'https://studio.ai21.com/account/api-key',models:['jamba-large','jamba-mini']},
   hyperbolic:{label:'Hyperbolic',url:'https://api.hyperbolic.xyz/v1/chat/completions',keyUrl:'https://app.hyperbolic.xyz/settings',models:['meta-llama/Meta-Llama-3.1-405B-Instruct','deepseek-ai/DeepSeek-V3','Qwen/Qwen3-235B-A22B']},
 };
-export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারীর ভাষায় (বাংলা হলে বাংলায়) সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।';
+export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারীর ভাষায় (বাংলা হলে বাংলায়) সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+BENGALI_RULES;
 async function callOpenAI(url,model,messages,key,system){
   const SYSUSE=system||BASE_SYSTEM;
   const h={'content-type':'application/json'}; if(key)h.authorization=`Bearer ${key}`;
@@ -89,6 +91,7 @@ async function callGemini(model,messages,key,system){
 // onSwitch(prevLabel,nextLabel): called when a provider fails and the next takes over
 // MID-TASK — caller passes full task state in messages, so work resumes from same point.
 export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,system,maxTokens,noRace=false}={}){
+  system=system?system+'\n'+BENGALI_RULES:BASE_SYSTEM;
   const attempts=[];
   const free = choice==='auto'?FREE_MODELS:[...FREE_MODELS.filter(m=>m.id===choice),...FREE_MODELS.filter(m=>m.id!==choice)];
   for(const m of free)attempts.push({id:m.id,label:m.label,run:()=>callOpenAI(m.url,m.model,messages,null,system)});
@@ -125,8 +128,24 @@ export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,s
   throw Object.assign(new Error('সব ফ্রি AI এখন ব্যস্ত/লিমিটে। ('+(last?.message||'')+')'),{allBusy:true});
 }
 export async function ask(messages,opts={}){
-  try{ return await askRaw(messages,opts); }
+  let res;
+  try{ res=await askRaw(messages,opts); }
   catch(e){ throw new Error(e.message+' ১ মিনিট অপেক্ষা করে আবার পাঠান।'); }
+  // Bengali spelling layer: dictionary corrector always; one fast proofread
+  // pass only for long answers where errors are detected (keeps speed).
+  let text=correctBengali(res.text);
+  if(needsProofread(res.text)&&!opts.noProofread){
+    try{
+      const proof=await Promise.race([
+        askRaw([{role:'user',content:'নিচের বাংলা লেখাটার বানান, শব্দ ও ব্যাকরণ শুদ্ধ করে হুবহু একই অর্থ ও সাজে ফেরত দাও। কিছু যোগ/বাদ দেবে না, ব্যাখ্যা দেবে না, শুধু শুদ্ধ লেখাটা দাও। কোড, লিংক ও ইংরেজি নাম বদলাবে না।\n\n'+text}],
+          {choice:'kilo-lightning',keys:opts.keys||{},noRace:true,
+           system:'তুমি বাংলা প্রুফরিডার। শুধু শুদ্ধ করা লেখাটা দাও।'}),
+        new Promise((_,rej)=>setTimeout(()=>rej(new Error('proofread timeout')),25000))]);
+      const fixed=correctBengali(proof.text);
+      if(fixed.length>text.length*0.7&&fixed.length<text.length*1.3)text=fixed;
+    }catch{/* proofread optional: dictionary-corrected text stands */}
+  }
+  return {...res,text};
 }
 export const maskKey=k=>k.length>8?`${k.slice(0,4)}…${k.slice(-4)}`:'••••';
 // Vision: Muse Ember accepts images (verified). Falls back with honest error.
@@ -136,5 +155,5 @@ export async function askVision(images,prompt){
   const text=await callOpenAI('https://ai-gateway.kilo.ai/api/v1/chat/completions',
     'meta/muse-ember-1.1:free',[{role:'user',content}],null,
     'তুমি ছবি/ভিডিওর ফ্রেম দেখে বাংলায় সহজ করে বর্ণনা ও উত্তর দাও। যা দেখছ শুধু তাই বলো, আন্দাজ করো না।');
-  return {text,by:'Muse Ember (ছবি দেখে)',ms:Date.now()-t0};
+  return {text:correctBengali(text),by:'Muse Ember (ছবি দেখে)',ms:Date.now()-t0};
 }

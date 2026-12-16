@@ -3,12 +3,14 @@
 // result) and resumes from the same point immediately — work never stops.
 import {askRaw} from './ai.js';
 import {execTool,TOOL_NAMES} from './github.js';
+import {correctBengali} from './spell.js';
 
-export const DEFAULT_RULES=`- সব উত্তর ও ব্যাখ্যা বাংলায়, সহজ ভাষায়।
+export const DEFAULT_RULES=`- সব উত্তর ও ব্যাখ্যা বাংলায়, সহজ ভাষায়, শুদ্ধ বানানে (হইছে নয় হয়েছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার)। শিরোনাম/ভয়েসওভারেও শুদ্ধ বাংলা।
 - সব ক্যারেক্টার মুসলিম: মেয়েরা হিজাব (মুখ ও হাত দেখা যাবে, মাথায় ফুল নয়), ছেলেরা পাঞ্জাবি-টুপি।
 - অ্যাপ সম্পূর্ণ ফ্রি থাকবে, ব্যবহারকারীকে কোনো key বসাতে হবে না।
 - ছোট ছোট commit করবে, প্রতিটি পরিবর্তন পরিষ্কার message দিয়ে।
-- কিছু মুছবে না (delete নিষেধ)।`;
+- কিছু মুছবে না (delete নিষেধ)।
+- ভিডিও বানাতে বললেই ডিফল্ট স্টাইল: বাংলা গ্রাম কার্টুন গল্প (গ্রামের পরিবারের আবেগী/নৈতিক গল্প, টিনের বাড়ি-উঠান/পুকুর/ধানক্ষেত/রান্নাঘর/বাজার ব্যাকগ্রাউন্ড, 2D মুসলিম গ্রামবাসী ক্যারেক্টার, উষ্ণ মেয়ের বাংলা ভয়েসওভার  + সংলাপ ভয়েস, ক্যাপশন নয় — স্পষ্ট করে চাইলেই কেবল ক্যাপশন)। অন্য স্টাইল স্পষ্ট করে বললেই কেবল বদলাবে। রেফারেন্স চ্যানেলের ক্যারেক্টার/আর্ট/ভয়েস/গল্প হুবহু কপি নয় — একই ধরনের নিজের বদলানো মৌলিক কাজ।`;
 
 export function parseAction(text){
   if(!text)throw new Error('খালি উত্তর');
@@ -54,9 +56,9 @@ Tools:
 - create_repo {name,description,private} — নতুন repo
 - list_commits {repo} — শেষ commit গুলো
 - add_apk_workflow {repo} — repo-তে APK বিল্ড workflow যোগ (GitHub Actions)
-- propose_characters {description,count} — ক্যারেক্টারের ছবির অপশন বানাও, ব্যবহারকারী নম্বর বেছে নেবেন (মুসলিম নিয়ম: মেয়েরা হিজাব, ছেলেরা পাঞ্জাবি-টুপি)
-- propose_backgrounds {description,count} — ব্যাকগ্রাউন্ডের অপশন বানাও, ব্যবহারকারী বেছে নেবেন
-- make_video {text} — টেক্সট/গল্প থেকে ভিডিও বানাও (চ্যাটে দেখা যাবে)
+- propose_characters {description,count} — বাংলা গ্রাম কার্টুন স্টাইলে ক্যারেক্টারের ছবির অপশন বানাও, ব্যবহারকারী নম্বর বেছে নেবেন (মুসলিম নিয়ম: মেয়েরা হিজাব, ছেলেরা পাঞ্জাবি-টুপি)
+- propose_backgrounds {description,count} — বাংলা গ্রাম কার্টুন স্টাইলে ব্যাকগ্রাউন্ডের অপশন বানাও (বাড়ি-উঠান/পুকুর/ক্ষেত/রান্নাঘর/বাজার), ব্যবহারকারী বেছে নেবেন
+- make_video {text} — টেক্সট/গল্প থেকে ভিডিও বানাও (ডিফল্ট: বাংলা গ্রাম কার্টুন গল্প স্টাইল, চ্যাটে দেখা যাবে)
 - make_voice {text,style} — মানুষের মতো ভয়েস বানাও (মেয়ে/ছেলে/বাচ্চা/বুড়ো/খবর/গল্প)
 - generate_image {prompt} — ছবি বানাও (অ্যাপের ডিজাইন/মকআপ/ক্যারেক্টার), চ্যাটে দেখা যাবে
 - show_video {url,title} — ভিডিও চ্যাটে দেখাও (mp4/webm/YouTube)
@@ -110,10 +112,10 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
       continue;
     }
     if(action.tool==='done'){
-      onLog?.({kind:'done',text:'✅ কাজ শেষ: '+(action.args.summary_bn||action.thought_bn||''),by:reply.by});
+      onLog?.({kind:'done',text:'✅ কাজ শেষ: '+correctBengali(action.args.summary_bn||action.thought_bn||''),by:reply.by});
       state.done=true; return state;
     }
-    onLog?.({kind:'step',text:`ধাপ ${step}: ${action.thought_bn||action.tool}`,tool:action.tool,by:reply.by});
+    onLog?.({kind:'step',text:`ধাপ ${step}: ${correctBengali(action.thought_bn||action.tool)}`,tool:action.tool,by:reply.by});
     try{
       const result=await execTool(action.tool,action.args,token);
       const summary=JSON.stringify(result).slice(0,500);
