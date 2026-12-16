@@ -2,7 +2,7 @@
 // expert work (best model per role) -> coordinator merges professional output.
 import {askRaw} from './ai.js';
 import {pickTeam,MODEL_PREFS} from './experts.js';
-import {correctBengali} from './spell.js';
+import {cleanBengaliAnswer} from './spell.js';
 
 export function localDivision(task,team){
   return team.filter(e=>e.name_en!=='Coordinator Planner').map(e=>({
@@ -62,19 +62,20 @@ export async function runTeam({task,keys={},choice='auto',rules='',memoryText=''
     try{
       const r=await askRaw([{role:'user',content:st.instruction}],
         {keys,choice:(MODEL_PREFS[e.modelPref]||MODEL_PREFS.general)[0],
-         noRace:true,onStatus,
+         noRace:true,onStatus,autoRetryMs:180000,deadlineMs:180000,perAttemptMs:35000,
+         onWait:w=>onLog?.({kind:'wait',text:w.label}),
          system:e.system+(rules?'\nব্যবহারকারীর নিয়ম:\n'+rules:'')+memoryText,
          onSwitch:(prev,next)=>onLog?.({kind:'switch',
            text:`🔄 ${e.name_bn}: ${prev}-এর লিমিট শেষ, ${next} সেখান থেকেই শুরু করল`})});
       onLog?.({kind:'done',text:`✅ ${e.emoji} ${e.name_bn} শেষ (${r.by})`});
-      return {...st,text:correctBengali(r.text),by:r.by,expert:e};
+      return {...st,text:cleanBengaliAnswer(r.text),by:r.by,expert:e};
     }catch(err){
       onLog?.({kind:'error',text:`⚠️ ${e.name_bn}: ${err.message}`});
       return {...st,text:'',by:'',expert:e,error:err.message};
     }
   });
   const ok=parts.filter(p=>p.text);
-  if(!ok.length)throw new Error('টিমের সবাই ব্যস্ত — ১ মিনিট পর আবার চেষ্টা করুন');
+  if(!ok.length)throw new Error('টিম অনেকক্ষণ নিজে নিজে চেষ্টা করেও কোনো ফ্রি AI পায়নি — কাজটা সেভ আছে');
   onLog?.({kind:'step',text:'🧭 কোঅর্ডিনেটর সবার কাজ মিলিয়ে চূড়ান্ত উত্তর সাজাচ্ছেন…'});
   let final='';
   try{
@@ -84,7 +85,7 @@ export async function runTeam({task,keys={},choice='auto',rules='',memoryText=''
       `\n\nসব মিলিয়ে একটা পেশাদার, সম্পূর্ণ চূড়ান্ত উত্তর শুদ্ধ বানানের বাংলায় সাজাও (হইছে নয় হয়েছে, কিভাবে নয় কীভাবে)। শিরোনাম ও পয়েন্ট ব্যবহার করো, পুনরাবৃত্তি বাদ দাও, শেষে "পরবর্তী ধাপ" দাও।`}],
       {keys,choice:MODEL_PREFS.reasoning[0],noRace:true,onStatus,
        system:coordinator.system+memoryText});
-    final=correctBengali(r.text);
+    final=cleanBengaliAnswer(r.text);
   }catch{
     final=ok.map(p=>`## ${p.expert.emoji} ${p.expert.name_bn} — ${p.title}\n${p.text}`).join('\n\n');
   }

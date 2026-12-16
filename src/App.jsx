@@ -86,11 +86,11 @@ const stripHeavy=x=>JSON.parse(JSON.stringify(x,(k,v)=>
   typeof v==='string'&&(v.startsWith('blob:')||(v.startsWith('data:')&&v.length>120000))?'':v));
 export function friendlyError(e){
   const m=String(e?.message||e||'');
-  if(/429|লিমিট|ব্যস্ত|allBusy/i.test(m))return 'সব ফ্রি AI এখন ব্যস্ত। ১ মিনিট অপেক্ষা করে আবার পাঠান।';
-  if(/timeout|timed out|AbortError/i.test(m))return 'সময় বেশি লাগছে — ইন্টারনেট ধীর হতে পারে। আবার চেষ্টা করুন।';
-  if(/Failed to fetch|NetworkError|network|ইন্টারনেট/i.test(m))return 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। নেট চালু করে আবার চেষ্টা করুন।';
-  if(/HTTP 5\d\d/.test(m))return 'সার্ভারে সমস্যা হচ্ছে। একটু পরে আবার চেষ্টা করুন।';
-  return m||'কিছু একটা ভুল হয়েছে। আবার চেষ্টা করুন।';
+  if(/429|লিমিট|ব্যস্ত|allBusy/i.test(m))return 'সব ফ্রি AI ব্যস্ত ছিল — অ্যাপ নিজে নিজে অনেকক্ষণ চেষ্টা করেছে। আপনার লেখা সেভ আছে।';
+  if(/timeout|timed out|AbortError/i.test(m))return 'সময় বেশি লাগছে — ইন্টারনেট ধীর হতে পারে। আপনার লেখা সেভ আছে।';
+  if(/Failed to fetch|NetworkError|network|ইন্টারনেট/i.test(m))return 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। নেট চালু হলেই আবার বলুন, আপনার লেখা সেভ আছে।';
+  if(/HTTP 5\d\d/.test(m))return 'সার্ভারে সমস্যা হচ্ছে। আপনার লেখা সেভ আছে।';
+  return m||'কিছু একটা ভুল হয়েছে। আপনার লেখা সেভ আছে।';
 }
 export default function App(){
   const [chats,setChats]=useState(()=>{const v=load('acb.chats',[]);return Array.isArray(v)?v.filter(c=>c&&Array.isArray(c.msgs)):[]});
@@ -436,7 +436,8 @@ export default function App(){
         {choice:choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice,
          keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,question)
            +'\nশুধু লিংকের তথ্য থেকেই উত্তর দাও, বাইরের আন্দাজ নয়। যা পাওয়া যায়নি সৎভাবে জানাও। কখনো বলবে না লিংক খুলতে বা ব্রাউজ করতে পারো না — অ্যাপ লিংক খুলে তথ্য দিয়েছে।',
-         onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
+         onStatus:(id,s)=>setStatus(p=>({...p,[id]:s})),
+         onWait:w=>setBusyLabel(w.label)});
       answer=res.text;by=res.by;ms=res.ms;
     }
     if(urls.length>1)answer+='\n\n(আরো '+(urls.length-1)+'টা লিংক ছিল — একটা করে পাঠালে প্রতিটা খুলে দেখব।)';
@@ -595,7 +596,8 @@ export default function App(){
       const expert=pickExpert(q||att?.summary||'');
       const expertChoice=choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice;
       let know=''; try{know=(await import('./knowledge.js')).knowledgePrompt(q)}catch{}
-      const {text,by,ms}=cached?{...cached,text:correctBengali(cached.text),by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
+      const {text,by,ms}=cached?{...cached,text:correctBengali(cached.text),by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s})),
+        onWait:w=>setBusyLabel(w.label)});
       if(!cached&&!att&&q.length<200)try{localStorage.setItem(cacheKey,JSON.stringify({text,by,at:Date.now()}))}catch{}
       const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:text,by,ms,expert:expert.emoji+' '+expert.name_bn}]};
       setChats(prev=>[done,...prev.filter(x=>x.id!==c.id)]);
@@ -931,7 +933,7 @@ export default function App(){
           </div>
           {m.role==='assistant'&&<div className="meta"><span>{m.expert?'👤 '+m.expert+' • ':''}🤖 {m.by}{m.ms?` • ${(m.ms/1000).toFixed(1)} সেকেন্ড`:''}</span>
           <button onClick={()=>{copyText(m.content);setCopied(i);setTimeout(()=>setCopied(''),1500)}}>{copied===i?'✅ কপি হয়েছে':'📋 কপি'}</button>
-          {m.error&&m.retry&&<button onClick={()=>{setInput(m.retry)}}>🔁 আবার পাঠান</button>}</div>}
+          {m.error&&m.retry&&<button onClick={()=>{setInput(m.retry)}}>🔁 আবার চেষ্টা</button>}</div>}
         </div>)}
         {busy&&<div className="msg assistant"><div className="bubble typing">
           {job?<>
