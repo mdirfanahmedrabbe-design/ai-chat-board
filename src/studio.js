@@ -48,7 +48,7 @@ export const VILLAGE_STYLE={
   voice_bn:'উষ্ণ মিষ্টি মেয়ের বাংলা গল্প-বলার ভয়েসওভার (মায়ের মতো, রোবট/পুরুষ নয়) + চরিত্র অনুযায়ী সংলাপ ভয়েস: বউ/মা মিষ্টি মেয়ে, স্বামী/বাবা ছেলে, দাদু বুড়ো, বাচ্চা বাচ্চার ভয়েস। ভিডিওতে কোনো ক্যাপশন নয়, স্পষ্ট করে চাইলেই কেবল।',
   art_en:'original 2D Bengali village cartoon story style, flat colourful animation, simple clean outlines, warm daylight, rural Bangladesh family tale, changed original characters, not copied from any channel',
   character_en:'original 2D cartoon Bengali village character, Muslim, women wearing hijab with face and hands visible, no flower on head, men wearing panjabi and topi cap, modest colourful village clothes, full body, plain white background',
-  background_en:'original 2D cartoon rural Bangladesh village background, tin-roof house and courtyard, pond, green paddy field, kitchen, village market, river, bamboo grove, bright warm daylight, flat colourful animation, no people',
+  background_en:'richly detailed original 2D Bengali village cartoon background like popular Bangla cartoon story videos, lush banana palm and bamboo trees, tin-roof mud houses, swept courtyard, pond with reflections, green paddy fields, dirt path, fences, flowers, foreground leaves for depth, warm golden daylight, vibrant colours, clean outlines, no people, no text, no watermark',
   locations:[
     {id:'bari',name_bn:'গ্রামের বাড়ি ও উঠান',en:'Bengali village tin-roof house with courtyard, tube well, mango tree, chickens'},
     {id:'pukur',name_bn:'পুকুর ঘাট',en:'village pond ghat with steps, ducks, banana and bamboo trees'},
@@ -90,7 +90,8 @@ export function villageStoryboardPrompt(q,count=sceneCountForRequest(q)){
     +VILLAGE_STYLE_PROMPT+'\n'
     +'গল্প সাজাবে: শুরুতে পরিবার ও সমস্যা, মাঝখানে ঘটনা/ভুল বোঝাবুঝি/আবেগ, শেষে নৈতিক শিক্ষা বা মন ভালো করা মোড়। ব্যবহারকারীর গল্প/বিষয় থাকলে সেটাই রাখবে, না থাকলে গ্রামের পরিবারের ছোট মৌলিক গল্প বানাবে।\n'
     +'সব বাংলা লাইন (title/narration/dialogue) শুদ্ধ বানানে লিখবে: হইছে নয় হয়েছে, করতেছে নয় করছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার, কারণ/সাধারণ/বিশেষ/পরীক্ষা ঠিক বানানে।\n'
-    +'প্রতিটা দৃশ্য: {"title":"","location":"গ্রামের বাড়ি ও উঠান/পুকুর ঘাট/ধানক্ষেত/রান্নাঘর/বাজার/নদী পাড় থেকে একটা","description":"দৃশ্যে কী হচ্ছে","narration":"উষ্ণ মেয়ের ভয়েসওভারে বলার বাংলা লাইন","dialogue":"চরিত্রের বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","speaker":"কে বলছে (বউ/মা/স্বামী/বাবা/দাদু/বাচ্চা)","action":"হাঁটে/কথা বলে/বসে/রান্না করে"}। সর্বোচ্চ 6 দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q;
+    +'গঠন: প্রথম দৃশ্য পরিচিতি (গ্রাম ও পরিবার), মাঝে সমস্যা/ঘটনা/আবেগ ধাপে ধাপে, শেষ দৃশ্য নৈতিক শিক্ষা ও মন ভালো করা সমাপ্তি। প্রতিটা দৃশ্য প্রায় ১০ সেকেন্ড: narration+dialogue মিলিয়ে ২২-২৮টা বাংলা শব্দ, যাতে ভয়েস দৃশ্যের সময়েই শেষ হয়।'
+    +'প্রতিটা দৃশ্য: {"title":"","location":"গ্রামের বাড়ি ও উঠান/পুকুর ঘাট/ধানক্ষেত/রান্নাঘর/বাজার/নদী পাড় থেকে একটা","description":"দৃশ্যে কী হচ্ছে","narration":"উষ্ণ মেয়ের ভয়েসওভারে বলার বাংলা লাইন","dialogue":"চরিত্রের বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","speaker":"কে বলছে (বউ/মা/স্বামী/বাবা/দাদু/বাচ্চা)","action":"হাঁটে/কথা বলে/বসে/রান্না করে"}। ঠিক '+count+'টা দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q;
 }
 
 // ---------- voice ----------
@@ -183,7 +184,7 @@ const loadImg=(src,timeoutMs=TIMEOUTS.imageScene)=>new Promise(res=>{
   const im=new Image();im.crossOrigin='anonymous';let done=false;
   const finish=v=>{if(!done){done=true;clearTimeout(timer);res(v)}};
   const timer=setTimeout(()=>finish(null),timeoutMs); // slow image gen -> drawn fallback
-  im.onload=()=>finish(im);im.onerror=()=>finish(null);im.src=src;});
+  im.onload=()=>finish(im.naturalWidth>0&&im.naturalHeight>0?im:null);im.onerror=()=>finish(null);im.src=src;});
 function wrap(ctx,text,x,y,maxW,lh,maxLines=3){
   const words=String(text||'').split(/\s+/);const lines=[];let line='';
   for(const w of words){const t=line?line+' '+w:w;
@@ -202,10 +203,21 @@ function subtitle(ctx,W,H,text){
   ctx.fillStyle='#fff';
   wrap(ctx,text,W/2,H-lh*(lines-1)-H*0.035,W*0.86,lh);
 }
-function drawBackground(ctx,W,H,scene,img,t){
-  if(img){ // camera pan + slow zoom (parallax feel)
-    const s=Math.max(W/img.width,H/img.height)*(1.12+t*0.08);
-    ctx.drawImage(img,(W-img.width*s)/2+(t-0.5)*W*0.06,(H-img.height*s)/2,img.width*s,img.height*s);
+function drawBackground(ctx,W,H,scene,img,t,camera='pan-zoom'){
+  // Always paint a bright base first: the recorded first frame / poster
+  // must never be black or blank, even if the bg image is slow/broken.
+  const base=ctx.createLinearGradient(0,0,0,H);
+  base.addColorStop(0,'#aee3ff');base.addColorStop(0.65,'#e8f7d8');base.addColorStop(1,'#8fce6e');
+  ctx.fillStyle=base;ctx.fillRect(0,0,W,H);
+  if(img&&img.width>0&&img.height>0){ // camera move (studio v4.0)
+    let zoom=1.12+t*0.08,panX=(t-0.5)*W*0.06;
+    if(camera==='static'){zoom=1.08;panX=0}
+    else if(camera==='zoom-in'){zoom=1.05+t*0.28;panX=0}
+    else if(camera==='zoom-out'){zoom=1.33-t*0.28;panX=0}
+    else if(camera==='pan-left'){zoom=1.18;panX=(0.5-t)*W*0.1}
+    else if(camera==='pan-right'){zoom=1.18;panX=(t-0.5)*W*0.1}
+    const s=Math.max(W/img.width,H/img.height)*zoom;
+    ctx.drawImage(img,(W-img.width*s)/2+panX,(H-img.height*s)/2,img.width*s,img.height*s);
     return;
   }
   ctx.save();ctx.translate((t-0.5)*W*0.03,0);
@@ -234,18 +246,71 @@ function drawBackground(ctx,W,H,scene,img,t){
     ctx.fillStyle=`hsl(130,55%,32%)`;ctx.beginPath();
     ctx.arc(W*tx+W*0.008,H*0.56,H*0.085,0,7);ctx.fill();
   }
+  // detail: dirt path, pond, fence, flowers, clothesline, banana leaves
+  ctx.fillStyle='#d9b77c';ctx.beginPath();
+  ctx.moveTo(W*0.44,H);ctx.lineTo(W*0.56,H);ctx.lineTo(W*0.52,H*0.72);ctx.lineTo(W*0.47,H*0.72);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#7ec8e3';ctx.beginPath();ctx.ellipse(W*0.8,H*0.9,W*0.17,H*0.07,0,0,7);ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2;
+  for(const ry of [0.88,0.92]){ctx.beginPath();ctx.ellipse(W*0.8,H*ry,W*0.1,H*0.025,0,0.2,Math.PI-0.2);ctx.stroke()}
+  ctx.strokeStyle='#8a5a2b';ctx.lineWidth=Math.max(2,H*0.008);
+  for(let i=0;i<7;i++){const fx=W*(0.03+i*0.045);ctx.beginPath();ctx.moveTo(fx,H*0.82);ctx.lineTo(fx,H*0.72);ctx.stroke()}
+  ctx.beginPath();ctx.moveTo(W*0.02,H*0.77);ctx.lineTo(W*0.32,H*0.77);ctx.stroke();
+  for(let i=0;i<26;i++){ctx.fillStyle=['#ff6b9d','#ffd93d','#ffffff','#ff8c42'][i%4];
+    ctx.beginPath();ctx.arc(W*((i*37)%97)/100,H*(0.84+((i*13)%13)/100),H*0.012,0,7);ctx.fill()}
+  ctx.strokeStyle='#5b8c5a';ctx.lineWidth=Math.max(2,H*0.01);
+  ctx.beginPath();ctx.moveTo(W*0.3,H*0.5);ctx.lineTo(W*0.46,H*0.52);ctx.stroke();
+  for(const [lx,lc] of [[0.33,'#ff6b6b'],[0.39,'#4ecdc4']]){
+    ctx.fillStyle=lc;ctx.fillRect(W*lx,H*0.505,W*0.045,H*0.09)}
+  ctx.fillStyle='rgba(46,125,50,.9)';
+  for(const [lx,ang] of [[0.02,-0.7],[0.06,-0.35],[0.97,0.7],[0.93,0.35]]){
+    ctx.save();ctx.translate(W*lx,H*0.98);ctx.rotate(ang);
+    ctx.beginPath();ctx.ellipse(0,-H*0.16,W*0.035,H*0.17,0,0,7);ctx.fill();ctx.restore()}
   ctx.restore();
+}
+// v3.9.2: MP4/H.264 first — Android WebView/gallery play it reliably.
+// WebM/VP8 only when MP4 recording is unsupported. (Root cause of the
+// black-oval screenshot: <video preload="none"> with no poster makes
+// Android WebView show its default grey/black-oval placeholder, and
+// MediaRecorder WebM carries no duration metadata -> 0:00. The video
+// itself was recorded; it just looked blank/broken.)
+export const RECORDER_MIMES=['video/mp4;codecs=avc1.640028,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a.40.2','video/mp4',
+  'video/webm;codecs=vp8,opus','video/webm;codecs=vp8','video/webm'];
+export function pickRecorderMime(isSupported){
+  return RECORDER_MIMES.find(m=>{try{return !!isSupported(m)}catch{return false}})||'';
+}
+export const extForMime=mime=>String(mime||'').includes('mp4')?'mp4':'webm';
+export const videoFileName=mime=>'ai-chat-board-video.'+extForMime(mime);
+export function validateVideoBlob(blob){
+  if(!blob||blob.size<=10240)
+    throw new Error('ভিডিও তৈরি হয়নি (ফাইল খুব ছোট) — আবার চেষ্টা করুন, স্ক্রিন অন রাখুন');
+  return blob;
 }
 function recorderFor(canvas,audioStream){
   const stream=canvas.captureStream(24);
   if(audioStream)for(const tr of audioStream.getAudioTracks())stream.addTrack(tr);
-  const mime=['video/webm;codecs=vp8,opus','video/webm','video/mp4']
-    .find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+  const mime=window.MediaRecorder
+    ?pickRecorderMime(m=>MediaRecorder.isTypeSupported(m)):'';
   if(!mime)throw new Error('এই ফোনে ভিডিও রেকর্ড সাপোর্ট নেই (MediaRecorder)');
   const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:1400000});
   const parts=[];rec.ondataavailable=e=>e.data.size&&parts.push(e.data);
   const done=new Promise((res,rej)=>{rec.onstop=()=>res(new Blob(parts,{type:mime.split(';')[0]}));rec.onerror=e=>rej(new Error('ভিডিও রেকর্ডে সমস্যা হয়েছে'))});
-  return {rec,done};
+  return {rec,done,mime,ext:extForMime(mime)};
+}
+// Poster = real first frame (small JPEG so it survives chat storage).
+// If a cross-origin bg taints the canvas, redraw with the drawn village
+// background only — poster must always exist.
+export function capturePoster(canvas,redraw){
+  const make=()=>{
+    const pc=document.createElement('canvas');
+    const scale=Math.min(1,480/canvas.width);
+    pc.width=Math.round(canvas.width*scale);pc.height=Math.round(canvas.height*scale);
+    pc.getContext('2d').drawImage(canvas,0,0,pc.width,pc.height);
+    return pc.toDataURL('image/jpeg',0.72);
+  };
+  try{const u=make();if(u&&u.length>2000)return u}catch{}
+  try{redraw?.();const u=make();if(u&&u.length>2000)return u}catch{}
+  return '';
 }
 const raf=()=>Promise.race([new Promise(r=>requestAnimationFrame(r)),
   new Promise(r=>setTimeout(r,80))]);
@@ -351,6 +416,14 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
     if(blink)ctx.fillRect(headR*ex-headR*0.11,-headR*0.05,headR*0.22,headR*0.045);
     else{ctx.beginPath();ctx.arc(headR*ex,-headR*0.08,headR*0.1,0,7);ctx.fill()}
   }
+  ctx.fillStyle='rgba(255,140,140,.55)';
+  for(const cx2 of [-0.58,0.58]){ctx.beginPath();ctx.arc(headR*cx2,headR*0.28,headR*0.2,0,7);ctx.fill()}
+  ctx.strokeStyle=dark;ctx.lineWidth=headR*0.07;ctx.lineCap='round';
+  for(const ex of [-0.36,0.36]){ctx.beginPath();
+    ctx.moveTo(headR*(ex-0.16),-headR*0.34+(talking?Math.sin(t*6)*headR*0.03:0));
+    ctx.lineTo(headR*(ex+0.16),-headR*0.38);ctx.stroke()}
+  ctx.strokeStyle='rgba(120,70,40,.8)';ctx.lineWidth=headR*0.06;
+  ctx.beginPath();ctx.moveTo(0,headR*0.02);ctx.lineTo(headR*0.08,headR*0.2);ctx.stroke();
   // mouth: opens/closes while talking (lip movement)
   const open=talking?Math.abs(Math.sin(t*11))*headR*0.34+headR*0.05:headR*0.05;
   ctx.fillStyle='#8d3b3b';ctx.beginPath();
@@ -360,115 +433,287 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
 }
 
 // scenes: [{title,text/dialogue,character(name),action,hue,bgPrompt,seconds}]
-export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,preset=VOICE_PRESETS[0],captions=false,onProgress,signal,maxScenes=6}={}){
+// One frame: rich background + big expressive puppets centre frame.
+function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
+  const p=Math.min(1,t/Math.max(1,s.seconds||10));
+  drawBackground(ctx,W,H,s,forceDrawn?null:s.bg,p,s.camera||'pan-zoom');
+  // studio placements: every character at its own x/size/flip/action
+  if(Array.isArray(s.characters)&&s.characters.length){
+    const slide=s.transition==='slide'&&t<0.6?(0.6-t)*W*0.5:0;
+    s.characters.forEach((c,j)=>{
+      const act=c.action||s.action||'talk';
+      const moving=act==='walk'||act==='run';
+      const cx=W*(c.x??0.4)+slide+(moving?(p-0.5)*W*0.18:0);
+      const img=!forceDrawn&&s.charImgs?.[j];
+      if(img){
+        let chH=H*(c.size||0.75),chW=chH*img.width/img.height;
+        if(chW>W*0.46){chW=W*0.46;chH=chW*img.height/img.width}
+        const bob=Math.abs(Math.sin(t*(moving?7:3)+j))*H*0.018,gy=H*0.96;
+        ctx.save();if(c.flip){ctx.translate(cx*2,0);ctx.scale(-1,1)}
+        ctx.drawImage(img,0,img.height*0.34,img.width,img.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
+        ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4+j)*0.04);
+        ctx.drawImage(img,0,0,img.width,img.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
+        ctx.restore();
+        if(j===0&&(s.dialogue||s.narration)){ctx.fillStyle='#8d3b3b';ctx.beginPath();
+          ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
+      }else{
+        drawPuppet(ctx,{name:c.name,x:cx,ground:H*0.96,h:H*(c.size||0.75),
+          t:t+j*0.7,action:act,flip:!!c.flip,
+          talking:j===0&&!!(s.dialogue||s.narration||s.text)});
+      }
+    });
+    drawTransition(ctx,W,H,s,t);
+    if(captions)subtitle(ctx,W,H,s.dialogue||s.narration||s.text);
+    return;
+  }
+  const names=[s.character||'রফিক',s.listener||CHARACTERS[(i+3)%10].name];
+  const act=actionKind(s.action);
+  const moving=act==='walk'||act==='run';
+  const talking=!!(s.dialogue||s.narration||s.text);
+  const cx=moving?W*(0.2+0.34*p):W*0.37;
+  if(s.characterImg&&s.ch&&!forceDrawn){
+    let chH=H*0.78,chW=chH*s.ch.width/s.ch.height;
+    if(chW>W*0.46){chW=W*0.46;chH=chW*s.ch.height/s.ch.width}
+    const bob=Math.abs(Math.sin(t*(moving?7:3)))*H*0.018;
+    const gy=H*0.96;
+    ctx.drawImage(s.ch,0,s.ch.height*0.34,s.ch.width,s.ch.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
+    ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4)*0.04);
+    ctx.drawImage(s.ch,0,0,s.ch.width,s.ch.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
+    if(talking){ctx.fillStyle='#8d3b3b';ctx.beginPath();
+      ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
+  }else{
+    drawPuppet(ctx,{name:names[0],x:cx,ground:H*0.96,h:H*0.78,t,
+      action:s.action,talking});
+  }
+  drawPuppet(ctx,{name:names[1],x:W*0.67,ground:H*0.96,h:H*0.72,t:t+0.7,
+    action:act==='wave'?'হাত নাড়ে':'কথা বলে',talking:false,flip:true});
+  if(captions&&s.dialogue){
+    ctx.font=`${Math.round(H*0.04)}px system-ui,'Noto Sans Bengali',sans-serif`;
+    const bw=Math.min(W*0.52,ctx.measureText(s.dialogue).width+40);
+    const bx=Math.min(W-bw-14,cx+W*0.08),by=H*0.1;
+    ctx.fillStyle='rgba(255,255,255,.95)';
+    ctx.beginPath();if(ctx.roundRect)ctx.roundRect(bx,by,bw,H*0.17,16);else ctx.rect(bx,by,bw,H*0.17);ctx.fill();
+    ctx.fillStyle='#16324a';ctx.textAlign='center';
+    wrap(ctx,s.dialogue,bx+bw/2,by+H*0.055,bw-24,H*0.05,2);
+  }
+  if(captions&&s.title){ctx.font=`bold ${Math.round(H*0.055)}px system-ui,'Noto Sans Bengali',sans-serif`;
+    ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.45)';
+    ctx.fillRect(0,H*0.03,W,H*0.1);ctx.fillStyle='#fff';
+    ctx.fillText(String(s.title).slice(0,60),W/2,H*0.105);}
+  if(captions)subtitle(ctx,W,H,s.dialogue||s.narration||s.text);
+}
+
+function drawTransition(ctx,W,H,s,t){
+  const dur=s.seconds||10;
+  if(s.transition==='fade'){
+    const a=t<0.5?1-t*2:(t>dur-0.5?1-(dur-t)*2:0);
+    if(a>0){ctx.fillStyle=`rgba(0,0,0,${Math.min(1,a)})`;ctx.fillRect(0,0,W,H)}
+  }else if(s.transition==='zoom'&&t<0.6){
+    ctx.fillStyle=`rgba(255,255,255,${(0.6-t)*0.8})`;ctx.fillRect(0,0,W,H);
+  }
+}
+// Studio preview (v4.0): same frame the export renders.
+export function drawStudioFrame(ctx,W,H,scene,i=0,t=0.4,captions=false){
+  drawSceneFrame(ctx,W,H,scene,i,t,captions);
+}
+export const loadStudioImage=(src,ms=20000)=>loadImg(src,ms);
+
+// ---- background music + sound effects: WebAudio synth, no files ----
+// Free in-app loops (own generated tones, no copyrighted music).
+const MUSIC_NOTES={'gram-shokal':[523,587,659,784,659,587],
+  'golpo':[392,440,523,494,440,392],'anondo':[523,659,784,1047,784,659],
+  'abeg':[330,392,494,440,392,330]};
+export function startMusic(actx,dest,{id='golpo',volume=0.35}={}){
+  if(!actx||!dest||id==='none'||!MUSIC_NOTES[id])return ()=>{};
+  const gain=actx.createGain();gain.gain.value=Math.min(1,volume)*0.16;
+  gain.connect(dest);
+  let stopped=false,step=0;
+  const notes=MUSIC_NOTES[id];
+  const tick=()=>{
+    if(stopped)return;
+    const o=actx.createOscillator(),g=actx.createGain();
+    o.type='sine';o.frequency.value=notes[step%notes.length];
+    const t0=actx.currentTime;
+    g.gain.setValueAtTime(0,t0);
+    g.gain.linearRampToValueAtTime(0.9,t0+0.08);
+    g.gain.exponentialRampToValueAtTime(0.001,t0+0.85);
+    o.connect(g);g.connect(gain);o.start(t0);o.stop(t0+0.9);
+    step++;timer=setTimeout(tick,620);
+  };
+  let timer=setTimeout(tick,10);
+  return ()=>{stopped=true;clearTimeout(timer);
+    try{gain.disconnect()}catch{}};
+}
+export function startSfx(actx,dest,id='none',seconds=10){
+  if(!actx||!dest||id==='none')return ()=>{};
+  const gain=actx.createGain();gain.gain.value=0.12;gain.connect(dest);
+  const nodes=[];
+  try{
+    if(id==='birds'||id==='crickets'){
+      let n=0;const iv=setInterval(()=>{
+        const o=actx.createOscillator(),g=actx.createGain();
+        o.type='sine';
+        o.frequency.value=id==='birds'?2400+Math.random()*1400:4200;
+        const t0=actx.currentTime;
+        g.gain.setValueAtTime(0.5,t0);
+        g.gain.exponentialRampToValueAtTime(0.001,t0+(id==='birds'?0.18:0.08));
+        o.connect(g);g.connect(gain);o.start(t0);o.stop(t0+0.25);
+        if(++n>seconds*3)clearInterval(iv);
+      },id==='birds'?700:260);
+      nodes.push({stop:()=>clearInterval(iv)});
+    }else{ // rain / river / wind: filtered noise
+      const len=actx.sampleRate*2,buf=actx.createBuffer(1,len,actx.sampleRate);
+      const d=buf.getChannelData(0);
+      for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+      const src=actx.createBufferSource();src.buffer=buf;src.loop=true;
+      const f=actx.createBiquadFilter();f.type=id==='wind'?'bandpass':'lowpass';
+      f.frequency.value=id==='rain'?1400:id==='river'?700:420;
+      src.connect(f);f.connect(gain);src.start();
+      nodes.push(src);
+    }
+  }catch{}
+  return ()=>{for(const n of nodes){try{n.stop()}catch{}}
+    try{gain.disconnect()}catch{}};
+}
+
+// Chunked render (6 scenes/batch: images+voice loaded, rendered, freed)
+// so long videos (minutes) don't OOM a 3GB phone. Exact target duration:
+// scene seconds are fixed; long voice is sped up slightly to fit.
+export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,preset=VOICE_PRESETS[0],captions=false,onProgress,signal,maxScenes=6,targetSeconds=null,music='none',musicVolume=0.35}={}){
   signal?.throwIfCancelled?.();
   const [W,H]=aspect==='9:16'?[480,854]:aspect==='1:1'?[640,640]:[854,480];
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
   const ctx=canvas.getContext('2d');
-  const list=(scenes||[]).filter(s=>s&&(s.text||s.dialogue||s.title)).slice(0,maxScenes);
+  let list=(scenes||[]).filter(s=>s&&(s.text||s.dialogue||s.title)).slice(0,maxScenes);
   if(!list.length)throw new Error('ভিডিওর দৃশ্য নেই');
-  // preload backgrounds + characters + voice
-  onProgress?.('🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে… (প্রতি দৃশ্য সর্বোচ্চ ২০ সেকেন্ড, না হলে আঁকা ব্যাকগ্রাউন্ড)');
-  let imgDone=0;
-  const prepared=await Promise.all(list.map(async s=>{
-    signal?.throwIfCancelled?.();
-    const [bg,ch]=await Promise.all([
-      s.bgImg?loadImg(s.bgImg,TIMEOUTS.imageScene)
-        :s.bgPrompt?loadImg(imageUrl(s.bgPrompt,W,H),TIMEOUTS.imageScene):null,
-      s.characterImg?loadImg(s.characterImg,TIMEOUTS.imageScene):null]);
-    imgDone++;onProgress?.(`🖼 ব্যাকগ্রাউন্ড তৈরি… (${imgDone}/${list.length} দৃশ্য)`);
-    return {...s,title:correctTitle(s.title||''),text:correctBengali(s.text||''),narration:correctBengali(s.narration||''),dialogue:correctBengali(s.dialogue||''),bg,ch,seconds:Math.min(12,Math.max(3,s.seconds||(s.narration&&s.dialogue?6:4.5)))};
-  }));
-  let actx=null,dest=null,buffers=[];
-  if(voiceover){
-    try{actx=new (window.AudioContext||window.webkitAudioContext)();await actx.resume().catch(()=>{});
-      dest=actx.createMediaStreamDestination();
-      onProgress?.('🎙 ভয়েস তৈরি হচ্ছে… (প্রতি দৃশ্য সর্বোচ্চ ১৫ সেকেন্ড, না হলে ভয়েস ছাড়াই ভিডিও হবে)');
-      let voiceDone=0;
-      buffers=await mapLimit(prepared,3,async s=>{
+  if(targetSeconds&&list.length<Math.round(targetSeconds/10))
+    list=expandScenes(list,Math.round(targetSeconds/10));
+  const perScene=targetSeconds?targetSeconds/list.length:10;
+  list=list.map(s=>({...s,title:correctTitle(s.title||''),text:correctBengali(s.text||''),
+    narration:correctBengali(s.narration||''),dialogue:correctBengali(s.dialogue||''),
+    seconds:perScene}));
+  const total=list.reduce((a,s)=>a+s.seconds,0);
+  if(total>90)onProgress?.('⏳ বড় ভিডিও ('+Math.round(total/60)+' মিনিট) — রেন্ডারে প্রায় '+
+    Math.ceil(total/60)+' মিনিট লাগতে পারে, স্ক্রিন অন রাখুন, মাঝে মাঝে অগ্রগতি দেখা যাবে');
+  let actx=null,dest=null;
+  if(voiceover||music!=='none'){try{actx=new (window.AudioContext||window.webkitAudioContext)();
+    await actx.resume().catch(()=>{});dest=actx.createMediaStreamDestination();
+  }catch{actx=null}}
+  const {rec,done,mime,ext}=recorderFor(canvas,dest?.stream);
+  let poster='',elapsed=0,started=false,stopMusic=()=>{};
+  const BATCH=6;
+  try{
+    for(let b=0;b<list.length;b+=BATCH){
+      const batch=list.slice(b,b+BATCH);
+      onProgress?.(`🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে… (দৃশ্য ${b+1}–${b+batch.length}/${list.length})`);
+      await Promise.all(batch.map(async s=>{
         signal?.throwIfCancelled?.();
-        const parts=[];
-        if(s.narration)parts.push([s.narration,preset]);
-        if(s.dialogue&&s.dialogue!==s.narration)parts.push([s.dialogue,voiceForSpeaker(s.speaker||s.character,preset)]);
-        if(!parts.length)parts.push([s.text||s.title,preset]);
-        // whole scene (narration+dialogue together) hard-capped at 15s
-        const bufs=await withTimeout(async()=>{
-          const out=[];
-          for(const [t,p] of parts){
-            const b=await voiceBuffer(actx,t,p,TIMEOUTS.voiceScene);
-            if(b)out.push(b);
-          }
-          return out;
-        },TIMEOUTS.voiceScene,{fallback:[],signal,label:'দৃশ্যের ভয়েস'});
-        const vdur=bufs.reduce((a,b)=>a+b.duration,0);
-        if(vdur)s.seconds=Math.min(20,Math.max(s.seconds,vdur+0.4));
-        voiceDone++;onProgress?.(`🎙 ভয়েস তৈরি… (${voiceDone}/${prepared.length} দৃশ্য)`);
-        return bufs;
-      });
-    }catch{actx=null}
-  }
-  const {rec,done}=recorderFor(canvas,dest?.stream);
-  rec.start(250);
-  const total=prepared.reduce((a,s)=>a+s.seconds,0);let elapsed=0;
-  for(let i=0;i<prepared.length;i++){
-    const s=prepared[i];
-    if(actx&&buffers[i]?.length){let at=actx.currentTime;
-      for(const b of buffers[i]){const src=actx.createBufferSource();src.buffer=b;
-        src.connect(dest);src.start(at);at+=b.duration;}}
-    const t0=performance.now();
-    for(;;){
-      if(signal?.cancelled){try{rec.stop()}catch{} actx?.close().catch(()=>{});
-        signal.throwIfCancelled();}
-      const t=(performance.now()-t0)/1000;
-      if(t>=s.seconds||t>s.seconds+2)break; // hard cap per scene
-      const p=t/s.seconds;
-      drawBackground(ctx,W,H,s,s.bg,p);
-      {
-        // Animated puppets: speaker + listener, both moving (v3.8).
-        const names=[s.character||'রফিক',s.listener||CHARACTERS[(i+3)%10].name];
-        const act=actionKind(s.action);
-        const moving=act==='walk'||act==='run';
-        const talking=!!(s.dialogue||s.narration||s.text);
-        const cx=moving?W*(0.18+0.42*p):W*0.38;
-        if(s.characterImg&&s.ch){ // chosen candidate image: segmented head/body movement
-          const chH=H*0.6,chW=chH*s.ch.width/s.ch.height;
-          const bob=Math.abs(Math.sin(t*(moving?7:3)))*H*0.018;
-          const gy=H*0.94;
-          ctx.drawImage(s.ch,0,s.ch.height*0.34,s.ch.width,s.ch.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
-          ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4)*0.04);
-          ctx.drawImage(s.ch,0,0,s.ch.width,s.ch.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
-          if(talking){ctx.fillStyle='#8d3b3b';ctx.beginPath();
-            ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
-        }else{
-          drawPuppet(ctx,{name:names[0],x:cx,ground:H*0.94,h:H*0.62,t,
-            action:s.action,talking});
-        }
-        // listener reacts: nod / wave back, mouth moves when it's their turn implied
-        drawPuppet(ctx,{name:names[1],x:W*0.68,ground:H*0.94,h:H*0.58,t:t+0.7,
-          action:act==='wave'?'হাত নাড়ে':'কথা বলে',talking:false,flip:true});
-        if(captions&&s.dialogue){ // speech bubble only when captions asked
-          ctx.font=`${Math.round(H*0.04)}px system-ui,'Noto Sans Bengali',sans-serif`;
-          const bw=Math.min(W*0.52,ctx.measureText(s.dialogue).width+40);
-          const bx=Math.min(W-bw-14,cx+W*0.08),by=H*0.1;
-          ctx.fillStyle='rgba(255,255,255,.95)';
-          ctx.beginPath();if(ctx.roundRect)ctx.roundRect(bx,by,bw,H*0.17,16);else ctx.rect(bx,by,bw,H*0.17);ctx.fill();
-          ctx.fillStyle='#16324a';ctx.textAlign='center';
-          wrap(ctx,s.dialogue,bx+bw/2,by+H*0.055,bw-24,H*0.05,2);
-        }
+        const [bg,ch]=await Promise.all([
+          s.bgImg?loadImg(s.bgImg,TIMEOUTS.imageScene)
+            :s.bgPrompt?loadImg(imageUrl(s.bgPrompt,W,H),TIMEOUTS.imageScene):null,
+          s.characterImg?loadImg(s.characterImg,TIMEOUTS.imageScene):null]);
+        s.bg=bg;s.ch=ch;
+        if(Array.isArray(s.characters))
+          s.charImgs=await Promise.all(s.characters.map(c=>
+            c.img?loadImg(c.img,TIMEOUTS.imageScene):null));
+      }));
+      let buffers=[];
+      if(actx&&voiceover){
+        onProgress?.(`🎙 ভয়েস তৈরি হচ্ছে… (দৃশ্য ${b+1}–${b+batch.length}/${list.length})`);
+        buffers=await mapLimit(batch,3,async s=>{
+          signal?.throwIfCancelled?.();
+          const parts=[];
+          if(s.narration)parts.push([s.narration,preset]);
+          if(s.dialogue&&s.dialogue!==s.narration)
+            parts.push([s.dialogue,VOICE_PRESETS.find(v=>v.id===s.voiceId)||voiceForSpeaker(s.speaker||s.character,preset)]);
+          if(!parts.length)parts.push([s.text||s.title,preset]);
+          return withTimeout(async()=>{
+            const out=[];
+            for(const [t,pr] of parts){
+              const buf=await voiceBuffer(actx,t,pr,TIMEOUTS.voiceScene);
+              if(buf)out.push(buf);
+            }
+            return out;
+          },TIMEOUTS.voiceScene,{fallback:[],signal,label:'দৃশ্যের ভয়েস'});
+        });
       }
-      if(captions&&s.title){ctx.font=`bold ${Math.round(H*0.055)}px system-ui,'Noto Sans Bengali',sans-serif`;
-        ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.45)';
-        ctx.fillRect(0,H*0.03,W,H*0.1);ctx.fillStyle='#fff';
-        ctx.fillText(String(s.title).slice(0,60),W/2,H*0.105);}
-      if(captions)subtitle(ctx,W,H,s.dialogue||s.narration||s.text); // no captions by default (user order)
-      if(Math.floor(t*4)!==Math.floor((t-0.02)*4))onProgress?.(`🎬 ভিডিও রেন্ডার হচ্ছে… ${Math.min(99,Math.round((elapsed+t)/total*100))}% (দৃশ্য ${i+1}/${prepared.length}, স্ক্রিন অন রাখুন)`);
-      await raf();
+      if(!started){
+        // First frame drawn + poster captured BEFORE recording starts,
+        // so the player never shows a black/blank placeholder.
+        drawSceneFrame(ctx,W,H,batch[0],0,0.4,captions);
+        poster=capturePoster(canvas,()=>drawSceneFrame(ctx,W,H,batch[0],0,0.4,captions,true));
+        await raf();await new Promise(r=>setTimeout(r,120));
+        rec.start(250);started=true;
+        stopMusic=startMusic(actx,dest,{id:music,volume:musicVolume});
+      }
+      for(let j=0;j<batch.length;j++){
+        const s=batch[j],i=b+j;
+        const stopSfx=startSfx(actx,dest,s.sfx||'none',s.seconds);
+        if(actx&&buffers[j]?.length){
+          const vdur=buffers[j].reduce((a,x)=>a+x.duration,0);
+          const rate=Math.min(1.35,Math.max(1,vdur/Math.max(1,s.seconds-0.4)));
+          let at=actx.currentTime;
+          for(const buf of buffers[j]){const src=actx.createBufferSource();
+            src.buffer=buf;src.playbackRate.value=rate;src.connect(dest);
+            src.start(at);at+=buf.duration/rate;}
+        }
+        const t0=performance.now();
+        for(;;){
+          if(signal?.cancelled){try{rec.stop()}catch{} signal.throwIfCancelled();}
+          const t=(performance.now()-t0)/1000;
+          if(t>=s.seconds)break;
+          drawSceneFrame(ctx,W,H,s,i,t,captions);
+          if(Math.floor(t*2)!==Math.floor((t-0.02)*2))
+            onProgress?.(`🎬 ভিডিও রেন্ডার হচ্ছে… ${Math.min(99,Math.round((elapsed+t)/total*100))}% (দৃশ্য ${i+1}/${list.length}, মোট ${Math.round(total)} সেকেন্ড, স্ক্রিন অন রাখুন)`);
+          await raf();
+        }
+        elapsed+=s.seconds;stopSfx();
+      }
+      for(const s of batch){s.bg=null;s.ch=null;s.charImgs=null} // free batch memory
     }
-    elapsed+=s.seconds;
+  }catch(e){
+    stopMusic();
+    if(started&&rec.state!=='inactive'){try{rec.stop()}catch{}}
+    actx?.close().catch(()=>{});
+    throw e;
   }
-  rec.stop(); const blob=await done;
+  await new Promise(r=>setTimeout(r,180)); // flush last frame
+  stopMusic();rec.stop();
+  const blob=validateVideoBlob(await done);
   actx?.close().catch(()=>{});
-  return {url:URL.createObjectURL(blob),blob,seconds:Math.round(total)};
+  return {url:URL.createObjectURL(blob),blob,poster,mime,ext,
+    fileName:videoFileName(mime),seconds:Math.round(total)};
+}
+// Long videos: LLM may return fewer scenes than minutes*6. Expand with
+// varied continuation scenes (locations/actions rotate, story beats from
+// the returned scenes) so duration is exactly as asked. Intro first,
+// moral ending last.
+export function expandScenes(scenes,count){
+  const base=(scenes||[]).filter(Boolean);
+  if(!base.length||base.length>=count)return base.slice(0,count);
+  const beats=['পরের দিন সকালে পরিবারের সবাই মিলে কাজে হাত লাগাল, আর গ্রামের মানুষ অবাক হয়ে দেখল।',
+    'পুকুর ঘাটে গিয়ে তারা মনের কথা খুলে বলল, ভুল বোঝাবুঝি ধীরে ধীরে কমতে লাগল।',
+    'রান্নাঘরে সবাই মিলে খেতে বসে হাসল, ছোট্ট সুখেই মন ভরে উঠল।',
+    'মাঠের পথে হাঁটতে হাঁটতে তারা ঠিক করল, আর কখনো রাগ করে কথা বলবে না।',
+    'বাজার থেকে ফিরে প্রতিবেশীকে সাহায্য করল, সবাই তাদের ভালো মনের প্রশংসা করল।',
+    'বাঁশঝাড়ের ছায়ায় বসে দাদু বললেন, ধৈর্য আর ভালোবাসাই সংসারের আসল সম্পদ।'];
+  const lines=['আমরা সবাই মিলে থাকলেই সংসারে শান্তি আসবে।','রাগ করে নয়, ভালোবেসে কথা বলতে হয়।',
+    'আল্লাহর রহমতে আমাদের দিন ভালো যাবে, ইনশাআল্লাহ।','তুমি পাশে থাকলে কোনো কষ্টই বড় মনে হয় না।',
+    'গ্রামের মানুষের ভালোবাসাই আমাদের শক্তি।','আজ থেকে আমরা একে অপরকে বুঝে চলব।'];
+  const out=[...base];
+  let i=0;
+  while(out.length<count-1){
+    const src=base[i%base.length];
+    out.splice(out.length-1,0,{...src,
+      title:'',narration:beats[i%beats.length],dialogue:lines[i%lines.length],
+      text:beats[i%beats.length],
+      location:VILLAGE_STYLE.locations[i%VILLAGE_STYLE.locations.length].name_bn,
+      bgPrompt:villageBgPrompt({location:VILLAGE_STYLE.locations[i%VILLAGE_STYLE.locations.length].name_bn},i),
+      action:['হাঁটে','কথা বলে','বসে','রান্না করে','হাত নাড়ে'][i%5],seconds:10});
+    i++;
+  }
+  out.push(base[base.length-1]);
+  return out.slice(0,count).map(sc=>({...sc,seconds:10}));
 }
 export function scenesFromText(text,count=sceneCountForRequest(text)){
   const clean=String(text||'').replace(/ভিডিও\s*(বানাও|তৈরি করো|তৈরি|বানিয়ে দাও|দাও)|কার্টুন\s*ভিডিও/gi,' ').replace(/^[:：\s]+/,'').trim();
@@ -478,7 +723,7 @@ export function scenesFromText(text,count=sceneCountForRequest(text)){
     title:i===0?'🏡 বাংলা গ্রাম কার্টুন গল্প':'',text:p,
     narration:i===0?p:'',dialogue:i===0?'':p,
     character:chars[i%2],speaker:chars[i%2],listener:chars[(i+1)%2],
-    action:i%2?'হাঁটে':'কথা বলে',hue:110+i*14,seconds:5.5}));
+    action:i%2?'হাঁটে':'কথা বলে',hue:110+i*14,seconds:10}));
   return applyVillageStyle(scenes,text);
 }
 export const isVideoMakeRequest=q=>/ভিডিও(টা)?\s*(বানাও|তৈরি|বানিয়ে|দাও|চাই)|কার্টুন\s*(ভিডিও|গল্প)|গ্রাম.*গল্প.*ভিডিও|video\s*(make|create)/i.test(q||'');
@@ -526,7 +771,20 @@ export async function editVideoFile(file,edit,{onProgress,signal}={}){
   let audioStream=null;
   if(!edit.mute){try{const cs=v.captureStream?v.captureStream():v.mozCaptureStream?.();
     if(cs)audioStream=cs}catch{}}
-  const {rec,done}=recorderFor(canvas,audioStream);
+  const {rec,done,mime,ext}=recorderFor(canvas,audioStream);
+  // first frame + poster before recording (never black placeholder)
+  const drawEditFrame=()=>{
+    const sc=Math.max(W/(v.videoWidth||W),H/(v.videoHeight||H));
+    ctx.fillStyle='#87ceeb';ctx.fillRect(0,0,W,H);
+    if(v.videoWidth)ctx.drawImage(v,(W-v.videoWidth*sc)/2,(H-v.videoHeight*sc)/2,v.videoWidth*sc,v.videoHeight*sc);
+    if(edit.title){ctx.font=`bold ${Math.round(H*0.05)}px system-ui,'Noto Sans Bengali',sans-serif`;
+      ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(0,H*0.03,W,H*0.095);
+      ctx.fillStyle='#fff';ctx.fillText(correctTitle(edit.title).slice(0,60),W/2,H*0.095);}
+    subtitle(ctx,W,H,correctBengali(edit.subtitle||''));
+  };
+  drawEditFrame();
+  const poster=capturePoster(canvas,drawEditFrame);
+  await raf();await new Promise(r=>setTimeout(r,120));
   rec.start(250);
   try{await v.play()}catch{try{rec.stop()}catch{} URL.revokeObjectURL(url);throw new Error('ভিডিও চালানো যায়নি — আবার চেষ্টা করুন')}
   const t0=performance.now(),span=(end-start)/(edit.speed||1);
@@ -535,20 +793,14 @@ export async function editVideoFile(file,edit,{onProgress,signal}={}){
       URL.revokeObjectURL(url);signal.throwIfCancelled();}
     const t=(performance.now()-t0)/1000;
     if(v.currentTime>=end||v.ended||t>span+3)break;
-    // cover-fit draw
-    const s=Math.max(W/v.videoWidth,H/v.videoHeight);
-    ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
-    ctx.drawImage(v,(W-v.videoWidth*s)/2,(H-v.videoHeight*s)/2,v.videoWidth*s,v.videoHeight*s);
-    if(edit.title){ctx.font=`bold ${Math.round(H*0.05)}px system-ui,'Noto Sans Bengali',sans-serif`;
-      ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(0,H*0.03,W,H*0.095);
-      ctx.fillStyle='#fff';ctx.fillText(correctTitle(edit.title).slice(0,60),W/2,H*0.095);}
-    subtitle(ctx,W,H,correctBengali(edit.subtitle||''));
+    drawEditFrame();
     if(Math.floor(t*4)!==Math.floor((t-0.02)*4))onProgress?.(`✂️ ভিডিও এডিট হচ্ছে… ${Math.min(99,Math.round(t/span*100))}% (স্ক্রিন অন রাখুন)`);
     await raf();
   }
-  v.pause();rec.stop();
-  const blob=await done;URL.revokeObjectURL(url);
-  return {url:URL.createObjectURL(blob),blob,seconds:Math.round(span)};
+  v.pause();await new Promise(r=>setTimeout(r,180));rec.stop();
+  const blob=validateVideoBlob(await done);URL.revokeObjectURL(url);
+  return {url:URL.createObjectURL(blob),blob,poster,mime,ext,
+    fileName:videoFileName(mime),seconds:Math.round(span)};
 }
 export function parseStoryboard(text,fallbackScenes,count=6){
   try{
@@ -559,7 +811,7 @@ export function parseStoryboard(text,fallbackScenes,count=6){
       narration:correctBengali(x.narration||''),dialogue:correctBengali(x.dialogue||x.text||''),
       location:String(x.location||''),speaker:String(x.speaker||x.character||''),
       character:String(x.character||CHARACTERS[i%10].name),
-      action:String(x.action||'কথা বলে'),hue:110+i*14,seconds:5.5}));
+      action:String(x.action||'কথা বলে'),hue:110+i*14,seconds:10}));
     if(scenes.length)return applyVillageStyle(scenes);
   }catch{}
   return fallbackScenes;

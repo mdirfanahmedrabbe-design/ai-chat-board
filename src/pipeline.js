@@ -73,14 +73,34 @@ export async function mapLimit(items,limit,fn){
 }
 
 // Default 6 scenes (fast on a 3GB phone); longer only when asked.
+const BN_NUMBERS={এক:1,দুই:2,তিন:3,চার:4,পাঁচ:5,ছয়:6,সাত:7,আট:8,নয়:9,দশ:10,
+  এগারো:11,বারো:12,পনেরো:15,বিশ:20,one:1,two:2,three:3,four:4,five:5,six:6,
+  seven:7,eight:8,nine:9,ten:10,fifteen:15,twenty:20};
+export const MAX_VIDEO_MINUTES=15;
+// "৫ মিনিট / 10 minute / পাঁচ মিনিটের ভিডিও" -> minutes (null if unspecified)
+export function parseDurationMinutes(q=''){
+  const s=String(q||'').replace(/[০-৯]/g,d=>'০১২৩৪৫৬৭৮৯'.indexOf(d));
+  if(/আধা\s*মিনিট|half\s*(a\s*)?minute/i.test(s))return 0.5;
+  const m=s.match(/(\d+(?:\.\d+)?)\s*(?:মিনিট|minute|minutes|min\b)/i);
+  if(m)return Math.min(MAX_VIDEO_MINUTES,Math.max(0.5,Number(m[1])));
+  const w=s.toLowerCase().match(new RegExp('('+Object.keys(BN_NUMBERS).join('|')+')\\s*(?:মিনিট|minute|minutes|min\\b)','i'));
+  if(w)return Math.min(MAX_VIDEO_MINUTES,BN_NUMBERS[w[1].toLowerCase()]||1);
+  return null;
+}
 export function sceneCountForRequest(q=''){
+  const mins=parseDurationMinutes(q);
+  if(mins)return Math.round(mins*6); // ~10s per scene, exact minutes
   const s=String(q||'').replace(/[০-৯]/g,d=>'০১২৩৪৫৬৭৮৯'.indexOf(d));
   const m=s.match(/(\d{1,2})\s*(?:টা\s*)?(?:দৃশ্য|scene)/i);
-  if(m)return Math.min(12,Math.max(3,Number(m[1])));
-  if(/বড়\s*ভিডিও|লম্বা\s*ভিডিও|long\s*video|বেশি\s*দৃশ্য|অনেক\s*দৃশ্য|১০|10\s*দৃশ্য/i.test(s))return 10;
-  if(/ছোট\s*ভিডিও|short\s*video|কম\s*দৃশ্য/i.test(s))return 4;
-  return 6;
+  if(m)return Math.min(90,Math.max(3,Number(m[1])));
+  if(/বড়\s*ভিডিও|লম্বা\s*ভিডিও|long\s*video|বেশি\s*দৃশ্য|অনেক\s*দৃশ্য/i.test(s))return 12; // ~2 min
+  if(/ছোট\s*ভিডিও|short\s*video|কম\s*দৃশ্য/i.test(s))return 3; // ~30s
+  return 6; // default ~1 minute
 }
+export const targetSecondsForRequest=q=>{
+  const mins=parseDurationMinutes(q);
+  return mins?Math.round(mins*60):sceneCountForRequest(q)*10;
+};
 export const limitScenes=(scenes,q='')=>(scenes||[]).slice(0,sceneCountForRequest(q));
 
 // ---- reference analysis cache (repeat requests skip watching) ----

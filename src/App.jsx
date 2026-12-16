@@ -13,17 +13,34 @@ import {composioStatus} from './composio.js';
 import {imageUrl,isImageRequest,extractMedia,youtubeIdFrom,youtubeEmbedUrl,youtubeWatchUrl,youtubeThumb,embedBlocked,openExternal,saveDownload,copyText} from './media.js';
 import {extractUrls,classifyUrl,openLink,linkContext,linkQuestion} from './link.js';
 import {REFERENCE_VIDEOS,collectReference,analysisPrompt,fallbackAnalysis,teamDiscussion,discussionPrompt,wantsCaptions} from './watch.js';
-import {TIMEOUTS,runStage,watchReferencesTimed,createCancelToken,isCancelled,sceneCountForRequest,limitScenes} from './pipeline.js';
+import {TIMEOUTS,runStage,watchReferencesTimed,createCancelToken,isCancelled,sceneCountForRequest,limitScenes,parseDurationMinutes,targetSecondsForRequest} from './pipeline.js';
+import {parseStudioCommand,loadProjects,saveProjects,mergeProjects} from './studioProject.js';
 import {calc,isCalcRequest,qrUrl,isQrRequest,genPassword,isPasswordRequest,
   palette,randomBaseColor,isPaletteRequest,translateFree,isTranslateRequest} from './tools.js';
 const Tools=React.lazy(()=>import('./Tools.jsx'));
 const Training=React.lazy(()=>import('./Training.jsx'));
 const Composio=React.lazy(()=>import('./Composio.jsx'));
+const Studio=React.lazy(()=>import('./Studio.jsx'));
 import {makeVoice,pickVoicePreset,voiceTextFrom,isVoiceRequest,VOICE_PRESETS,
   renderScenesVideo,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
   isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest,
-  VILLAGE_STYLE,useVillageStyle,applyVillageStyle,villageStoryboardPrompt} from './studio.js';
+  VILLAGE_STYLE,useVillageStyle,applyVillageStyle,villageStoryboardPrompt,expandScenes} from './studio.js';
 
+// v4.0.1 clean UI: chat page only (messages+input). Everything else
+// lives in the ⋮ three-dot menu, each feature its own separate page.
+const PAGES=[
+  {id:'chat',icon:'💬',label:'চ্যাট',desc:'AI-এর সঙ্গে কথা বলুন'},
+  {id:'list',icon:'🗂',label:'চ্যাট তালিকা',desc:'আগের সব চ্যাট'},
+  {id:'studio',icon:'🎬',label:'কার্টুন স্টুডিও',desc:'ভিডিও তৈরি করুন'},
+  {id:'agent',icon:'🛠',label:'কাজ',desc:'GitHub-এ এজেন্টের কাজ'},
+  {id:'team',icon:'👥',label:'টিম / এজেন্ট',desc:'৫০০ বিশেষজ্ঞ এজেন্ট'},
+  {id:'tools',icon:'🧰',label:'টুলস',desc:'ছবি/PDF/QR/হিসাব সহ সব টুল'},
+  {id:'training',icon:'📚',label:'ট্রেনিং',desc:'টিউটোরিয়াল ও পাঠ'},
+  {id:'composio',icon:'🔌',label:'Composio',desc:'Gmail/Drive সহ অ্যাপ যুক্ত করুন'},
+  {id:'memory',icon:'🧠',label:'মেমোরি',desc:'AI যা মনে রেখেছে'},
+  {id:'upgrade',icon:'🔄',label:'আপগ্রেড',desc:'নিজে নিজে উন্নতি'},
+  {id:'settings',icon:'⚙️',label:'সেটিংস',desc:'মডেল ও অ্যাকাউন্ট'},
+];
 // YouTube in chat (v3.8.1, Error 153 fix): the APK WebView is file://, so an
 // embedded player has no valid referer and YouTube errors. There we show a
 // thumbnail + play card that opens the YouTube app/browser. On a real https
@@ -42,6 +59,23 @@ function YouTubeCard({id,url,embed,thumbnail,title}){
     <span className="ytplay">▶</span>
     <span className="ytlabel">▶ YouTube-এ ভিডিও দেখুন</span>
   </button>;
+}
+// Made-video player (v3.9.2): poster = real first frame, preload metadata.
+// preload="none" + no poster made Android WebView show a black-oval
+// placeholder at 0:00 even though the video was fine. MediaRecorder WebM
+// has no duration metadata (Infinity) — seek trick forces real duration.
+function VideoPlayer({src,poster,fileName}){
+  const [err,setErr]=useState(false);
+  return <><video preload="metadata" poster={poster||undefined} className="chatvid"
+    src={src} controls playsInline
+    onLoadedMetadata={e=>{const v=e.currentTarget;
+      if(!isFinite(v.duration)){try{v.currentTime=1e7;
+        const f=()=>{v.removeEventListener('durationchange',f);
+          try{v.currentTime=0}catch{}};
+        v.addEventListener('durationchange',f);}catch{}}}}
+    onError={()=>setErr(true)}/>
+    {err&&<div className="linknote">ভিডিও চলছে না? ডাউনলোড করে দেখুন</div>}
+    <button className="dlbtn" onClick={()=>saveDownload(src,fileName||'ai-chat-board-video.webm')}>⬇ ভিডিও ডাউনলোড</button></>;
 }
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{
@@ -66,7 +100,7 @@ export default function App(){
   const [keys,setKeys]=useState(()=>{const v=load('acb.keys',{});return v&&typeof v==='object'&&!Array.isArray(v)?v:{}});
   const [status,setStatus]=useState({}); const [srv,setSrv]=useState([]);
   useEffect(()=>{serverProviders().then(setSrv)},[]);
-  const [view,setView]=useState('chat'); const [copied,setCopied]=useState('');
+  const [view,setView]=useState('chat'); const [menuOpen,setMenuOpen]=useState(false); const [copied,setCopied]=useState('');
   const [ghToken,setGhToken]=useState(()=>load('acb.ghtoken',''));
   const [rules,setRules]=useState(()=>load('acb.rules',DEFAULT_RULES));
   const [ghMsg,setGhMsg]=useState('');
@@ -113,6 +147,8 @@ export default function App(){
   const [bgLib,setBgLib]=useState(()=>load('acb.bglib',[]));
   const [pendingVideo,setPendingVideo]=useState('');
   const [trainingLog,setTrainingLog]=useState(()=>load('acb.training',[]));
+  const [studioProjects,setStudioProjects]=useState(()=>loadProjects());
+  const [studioCmd,setStudioCmd]=useState(null);
   useEffect(()=>{save('acb.training',trainingLog.slice(0,50))},[trainingLog]);
   useEffect(()=>{save('acb.charlib',charLib)},[charLib]);
   useEffect(()=>{save('acb.bglib',bgLib)},[bgLib]);
@@ -140,10 +176,12 @@ export default function App(){
   async function cloudRestore(manual=false){
     try{
       const cloud=await fetchCloudMemory();
-      const merged=mergeCloud({memory,rules,chats,tasks},cloud);
+      const merged=mergeCloud({memory,rules,chats,tasks,studioProjects},cloud);
       if(merged){
         setMemory(merged.memory); setRules(merged.rules);
         if(merged.tasks.length)setTasks(merged.tasks);
+        if(merged.studioProjects?.length){setStudioProjects(merged.studioProjects);
+          saveProjects(merged.studioProjects)}
         setCloudMsg('☁️ ক্লাউড মেমোরি মিলিয়ে নেওয়া হয়েছে — মোট '+merged.memory.notes.length+' বিষয় মনে আছে');
       }else if(manual)setCloudMsg('☁️ ক্লাউডে এখনো মেমোরি নেই — এখনই পাঠানো হচ্ছে');
       cloudReady.current=true;
@@ -155,9 +193,9 @@ export default function App(){
   }
   async function cloudPush(manual=false){
     try{
-      const saved=await pushCloudMemory({memory,rules,chats,tasks});
+      const saved=await pushCloudMemory({memory,rules,chats,tasks,studioProjects});
       if(saved?.notes)setMemory(m=>{
-        const merged=mergeCloud({memory:m,rules,chats,tasks},saved)?.memory;
+        const merged=mergeCloud({memory:m,rules,chats,tasks,studioProjects},saved)?.memory;
         if(!merged)return m;
         const sig=x=>x.notes.map(n=>n.text).join('|')+'#'+(x.deleted||[]).join('|');
         return sig(merged)===sig(m)?m:merged;});
@@ -171,7 +209,7 @@ export default function App(){
     if(!cloudReady.current)return;
     clearTimeout(syncTimer.current);
     syncTimer.current=setTimeout(()=>cloudPush(),3000);
-  },[memory,rules,tasks]);
+  },[memory,rules,tasks,studioProjects]);
   // in-app update check on open
   useEffect(()=>{checkUpdate().then(u=>{if(u.newer)setUpdate(u)}).catch(()=>{})},[]);
   // daily self-check (once a day on open)
@@ -247,16 +285,18 @@ export default function App(){
     const village=useVillageStyle(q);
     const preset=pickVoicePreset(q);
     const captions=wantsCaptions(q);
-    const count=sceneCountForRequest(q); // default 6 scenes: fast on 3GB
+    const count=sceneCountForRequest(q); // default 6 scenes ~1 min; "৫ মিনিট" = 30 scenes
+    const targetSeconds=targetSecondsForRequest(q);
+    const mins=parseDurationMinutes(q);
     const {token,progress}=startJob(6);
     try{
       const analyses=await watchReferences(
         refUrls?.length?refUrls:REFERENCE_VIDEOS.map(r=>r.url),token,progress);
-      const localScenes=limitScenes(scenesFromText(q,count),q);
+      const localScenes=expandScenes(limitScenes(scenesFromText(q,count),q),count);
       progress(village?'🏡 গল্পের দৃশ্য সাজানো হচ্ছে…':'🎬 ভিডিওর দৃশ্য সাজানো হচ্ছে…',2);
       let scenes=await runStage({
-        label:'🎬 গল্পের দৃশ্য সাজানো হচ্ছে… (সর্বোচ্চ ৪৫ সেকেন্ড)',
-        ms:TIMEOUTS.storyboard,signal:token,fallback:localScenes,
+        label:'🎬 গল্পের দৃশ্য সাজানো হচ্ছে… ('+count+' দৃশ্য, প্রায় '+Math.round(targetSeconds/60*10)/10+' মিনিটের ভিডিও)',
+        ms:Math.min(180000,TIMEOUTS.storyboard+count*3000),signal:token,fallback:localScenes,
         onProgress:label=>progress(label,2),
         run:async()=>{
           const refNote='\n\nরেফারেন্স বিশ্লেষণ (এজেন্টরা দেখেছে, একই ধরনে নিজের বদলানো কাজ, ক্যাপশন নয়, ক্যারেক্টার হাঁটবে/কথা বলবে/মুখ নড়বে):\n'+analyses.map(a=>'- '+(a.title||a.url)+': '+String(a.analysis).slice(0,500)).join('\n');
@@ -267,23 +307,24 @@ export default function App(){
           let out=parseStoryboard(text,localScenes,count);
           if(village)out=applyVillageStyle(out,q);
           else out=out.map(sc=>({...sc,bgPrompt:'beautiful Bangladesh village cartoon background, '+(sc.text||sc.dialogue).slice(0,70)}));
-          return limitScenes(out,q);
+          return expandScenes(limitScenes(out,q),count);
         },
       });
       if(!scenes?.length)scenes=localScenes;
+      scenes=expandScenes(scenes,count);
       const aspect=/9:16|খাড়া|reels|শর্টস/i.test(q)?'9:16':/1:1|বর্গ/i.test(q)?'1:1':'16:9';
       if(charLib[0])scenes=scenes.map(sc=>({...sc,characterImg:charLib[0].url,character:charLib[0].name}));
       if(bgLib[0])scenes=scenes.map(sc=>({...sc,bgImg:bgLib[0].url}));
       await showDiscussion(c,analyses,scenes,captions,token,progress,3);
       progress('🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে…',4);
-      const r=await renderScenesVideo(scenes,{aspect,preset,captions,
+      const r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,
         signal:token,maxScenes:count,onProgress:renderProgress(progress,4)});
       token.throwIfCancelled();
       pushDone(c,{role:'assistant',content:(village
         ?'🏡 '+VILLAGE_STYLE.name_bn+' স্টাইলে ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)। গ্রামের বাড়ি-পুকুর-ক্ষেতের ব্যাকগ্রাউন্ড, মুসলিম গ্রামবাসী ক্যারেক্টার, উষ্ণ মেয়ের ভয়েসওভার + সংলাপ ভয়েসসহ, ক্যাপশন ছাড়া। প্রতিটা ক্যারেক্টার হাঁটে, কথা বললে মুখ নড়ে, হাত নাড়ে। এটা নিজের বদলানো মৌলিক কাজ, কোনো চ্যানেলের হুবহু কপি নয়।'
         :'🎬 ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য, ভয়েসসহ, ক্যাপশন ছাড়া, মুভিং-টকিং ক্যারেক্টারসহ)।')
-        +' নিচে দেখুন ও ডাউনলোড করুন। বড় ভিডিও চাইলে বলুন "বড় ভিডিও বানাও" (১০ দৃশ্য)। ক্যারেক্টার/ব্যাকগ্রাউন্ড বদলাতে বলুন: "ক্যারেক্টার বানাও" বা "ব্যাকগ্রাউন্ড বানাও" — অপশন ছবি থেকে বাছতে পারবেন।',
-        video:r.url,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
+        +' নিচে দেখুন ও ডাউনলোড করুন। '+(mins?'ঠিক '+mins+' মিনিটের ভিডিও বানানো হয়েছে। ':'আরো লম্বা চাইলে বলুন "৫ মিনিটের ভিডিও বানাও"। ')+'সৎভাবে বলি: এটা ফোনে তৈরি 2D পাপেট অ্যানিমেশন, তাই রেফারেন্সের স্টুডিও-মানের ভিডিওর হুবহু এক হবে না — তবে একই ধরনের গ্রাম, ক্যারেক্টার, ব্যাকগ্রাউন্ড ও ভয়েসে যতটা সম্ভব কাছাকাছি করা হয়েছে। ক্যারেক্টার/ব্যাকগ্রাউন্ড বদলাতে বলুন: "ক্যারেক্টার বানাও" বা "ব্যাকগ্রাউন্ড বানাও"।',
+        video:r.url,videoPoster:r.poster,videoName:r.fileName,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
     }finally{endJob()}
   }
   async function doEditVideo(c,q,att){
@@ -298,7 +339,7 @@ export default function App(){
       const bits=[edit.start||edit.end?`কাটা: ${edit.start}–${edit.end||'শেষ'} সেকেন্ড`:'',
         edit.speed!==1?'স্পিড: '+edit.speed+'x':'',edit.aspect,
         edit.subtitle?'সাবটাইটেল বসানো':'',edit.title?'শিরোনাম বসানো':'',edit.mute?'শব্দ বন্ধ':''].filter(Boolean).join(' • ');
-      pushDone(c,{role:'assistant',content:'✂️ এডিট করা ভিডিও তৈরি ('+r.seconds+' সেকেন্ড)। '+bits+'। নিচে দেখুন ও ডাউনলোড করুন।',video:r.url,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
+      pushDone(c,{role:'assistant',content:'✂️ এডিট করা ভিডিও তৈরি ('+r.seconds+' সেকেন্ড)। '+bits+'। নিচে দেখুন ও ডাউনলোড করুন।',video:r.url,videoPoster:r.poster,videoName:r.fileName,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
     }finally{endJob()}
   }
   async function doRecreate(c,q,att){
@@ -329,11 +370,12 @@ export default function App(){
     if(useVillageStyle(q))scenes=applyVillageStyle(scenes,q);
     const preset=pickVoicePreset(q); const captions=wantsCaptions(q);
     await showDiscussion(c,[{title:att.name||'আপলোড করা ভিডিও',url:'',analysis:'আপলোড করা ভিডিওর ফ্রেম দেখে দৃশ্য সাজানো হয়েছে।'}],scenes,captions,token,progress,2);
-    const r=await renderScenesVideo(scenes,{preset,captions,signal:token,maxScenes:count,onProgress:renderProgress(progress,3)});
+    scenes=expandScenes(scenes,count);
+    const r=await renderScenesVideo(scenes,{preset,captions,signal:token,maxScenes:count,targetSeconds:targetSecondsForRequest(q),onProgress:renderProgress(progress,3)});
     token.throwIfCancelled();
     pushDone(c,{role:'assistant',
       content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস আছে, ক্যাপশন নেই, ক্যারেক্টার হাঁটে ও মুখ নেড়ে কথা বলে — নিচে দেখুন ও ডাউনলোড করুন।',
-      video:r.url,by:'কার্টুন স্টুডিও',expert:'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ'});
+      video:r.url,videoPoster:r.poster,videoName:r.fileName,by:'কার্টুন স্টুডিও',expert:'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ'});
     }finally{endJob()}
   }
   function doPropose(c,q,kind){
@@ -467,6 +509,17 @@ export default function App(){
         }
         await doLink(withQ,q,linkUrls);return;
       }
+      // 🎬 studio chat commands (agent operates the studio)
+      if(!att){const scmd=parseStudioCommand(q);
+        if(scmd){setStudioCmd({cmd:scmd,nonce:Date.now()});setView('studio');
+          pushDone(withQ,{role:'assistant',
+            content:'🎬 কার্টুন স্টুডিও খুলে দিয়েছি'+
+              (scmd.type==='export'?' — প্রজেক্ট থেকে ভিডিও তৈরি হচ্ছে':
+               scmd.type==='minutes'?' — ভিডিও '+scmd.minutes+' মিনিটের করা হয়েছে':
+               scmd.type==='open'?' — গল্প, দৃশ্য, ক্যারেক্টার, গান সব সাজাতে পারবেন':
+               ' — কাজটা করা হয়েছে')+'।',
+            by:'কার্টুন স্টুডিও',expert:'🎬 পরিচালক'});
+          return;}}
       // 🧰 tool chat commands
       if(!att&&isCalcRequest(q)){
         const expr=q.replace(/^(হিসাব|ক্যালকুলেটর|calc)[:：]?/i,'').replace(/[=？?]$/,'').trim();
@@ -618,17 +671,36 @@ export default function App(){
   const dot=s=>s==='healthy'?'🟢':s==='limited'||s==='error'?'🔴':s==='trying'?'🟡':'⚪';
   return <div className="app">
     <header>
-      <button className="icon" aria-label="চ্যাটের তালিকা" onClick={()=>setView(view==='list'?'chat':'list')}>☰</button>
-      <div className="htitle"><h1>AI Chat Board</h1><small>v{APP_VERSION} • ফ্রি AI • সব মনে রাখে</small></div>
-      <button className="icon" aria-label="নতুন চ্যাট" onClick={newChat}>＋</button>
-      <button className="icon" aria-label="সেটিংস" onClick={()=>setView(view==='settings'?'chat':'settings')}>⚙️</button>
+      {view!=='chat'
+        ?<button className="icon" aria-label="চ্যাটে ফিরুন"
+            onClick={()=>{setMenuOpen(false);setView('chat')}}>←</button>
+        :null}
+      <div className="htitle">
+        <h1>{view==='chat'?'AI Chat Board':
+          (PAGES.find(p=>p.id===view)?.label||'AI Chat Board')}</h1>
+        <small>v{APP_VERSION} • ফ্রি AI • সব মনে রাখে</small></div>
+      {view==='chat'&&<button className="icon" aria-label="নতুন চ্যাট"
+        onClick={newChat}>＋</button>}
+      <button className="icon dots" aria-label="মেনু"
+        aria-expanded={menuOpen}
+        onClick={()=>setMenuOpen(o=>!o)}>⋮</button>
     </header>
-    <nav className="navrow">
-      {[['chat','💬 চ্যাট'],['agent','🛠 কাজ'],['team','👥 টিম'],['tools','🧰 টুলস'],
-        ['training','📚 ট্রেনিং'],['composio','🔌 Composio'],['memory','🧠 মেমোরি'],['upgrade','🔄 আপগ্রেড']]
-        .map(([v,label])=><button key={v} className={'navbtn'+(view===v?' on':'')}
-          onClick={()=>setView(v)}>{label}</button>)}
-    </nav>
+    {menuOpen&&<>
+      <div className="menuback" onClick={()=>setMenuOpen(false)}/>
+      <nav className="dotmenu" aria-label="সব পেজ">
+        <button className="menuitem" onClick={()=>{setMenuOpen(false);newChat()}}>
+          <span className="menuicon">✏️</span>
+          <span><b>নতুন চ্যাট</b><small>নতুন কথোপকথন শুরু করুন</small></span>
+        </button>
+        {PAGES.map(p=><button key={p.id}
+          className={'menuitem'+(view===p.id?' on':'')}
+          onClick={()=>{setMenuOpen(false);setView(p.id)}}>
+          <span className="menuicon">{p.icon}</span>
+          <span><b>{p.label}</b><small>{p.desc}</small></span>
+          {view===p.id&&<span className="menutick">✓</span>}
+        </button>)}
+      </nav>
+    </>}
     {update&&<div className="updatebar">
       <b>🎉 নতুন আপডেট আছে: v{update.latest}</b>
       {update.notes_bn&&<p>{update.notes_bn}</p>}
@@ -783,8 +855,7 @@ export default function App(){
         {agentLog.map((e,i)=><div key={i}><p className={'log-'+e.kind}>{e.text}{e.url&&<> <a href={e.url} onClick={ev=>{ev.preventDefault();openExternal(e.url)}}>commit দেখুন</a></>}{e.by&&<small> ({e.by})</small>}</p>
           {e.image&&<><img loading="lazy" className="chatimg" src={e.image} alt="ছবি" onClick={()=>setFullImg(e.image)}/><button className="dlbtn" onClick={()=>saveDownload(e.image,'ai-chat-board-image.jpg')}>⬇ ছবি ডাউনলোড</button></>}
 {e.video&&String(e.video).startsWith('blob:')
-            ?<><video preload="none" className="chatvid" src={e.video} controls playsInline/>
-              <button className="dlbtn" onClick={()=>saveDownload(e.video,'ai-chat-board-video.webm')}>⬇ ভিডিও ডাউনলোড</button></>
+            ?<VideoPlayer src={e.video} poster={e.videoPoster} fileName={e.videoName}/>
             :e.video&&extractMedia(e.video).map((md,j)=>md.type==='youtube'
             ?<YouTubeCard key={j} id={md.id} thumbnail={md.thumbnail}/>
             :<video key={j} className="chatvid" src={md.url} controls/>)}
@@ -802,6 +873,10 @@ export default function App(){
         <button className="big alt" onClick={()=>copyText(teamResult)}>📋 উত্তর কপি করুন</button></div>}
       {!!agentLog.length&&<button className="big alt" onClick={()=>setAgentLog([])}>লগ মুছুন</button>}
     </main>}
+    {view==='studio'&&<React.Suspense fallback={<main className="panel"><p>🎬 কার্টুন স্টুডিও খুলছে…</p></main>}>
+      <Studio command={studioCmd}
+        onProjectsChange={ps=>setStudioProjects(
+          mergeProjects(ps,studioProjects))}/></React.Suspense>}
     {view==='composio'&&<React.Suspense fallback={<main className="panel"><p>🔌 Composio খুলছে…</p></main>}>
       <Composio onAsk={t=>{setGoal(t);setView('agent')}}/></React.Suspense>}
     {view==='tools'&&<React.Suspense fallback={<main className="panel"><p>🧰 টুলস খুলছে…</p></main>}>
@@ -811,10 +886,13 @@ export default function App(){
         onUseLesson={l=>{setGoal(l.title+' — এই পাঠ অনুযায়ী আমার কাজটা করে দাও');setView('agent')}}/></React.Suspense>}
     {view==='chat'&&<>
       <main className="msgs">
-        {!msgs.length&&<div className="welcome"><h2>কী জানতে চান?</h2><p>গল্প, পড়াশোনা, ব্যবসা, লেখা, কোড, ভয়েস — সব করুন। "ভিডিও বানাও" বললেই 🏡 বাংলা গ্রাম কার্টুন গল্প স্টাইলে ভিডিও হবে। যেকোনো লিংক (ওয়েবসাইট, YouTube, Facebook, TikTok, ছবি, ভিডিও, PDF) পাঠালেই খুলে দেখে উত্তর দেব। কোনো key লাগবে না।</p>
-        <button className="chip" onClick={()=>setView('tools')}>🧰 সব টুলস দেখুন</button>
-        <button className="chip" onClick={()=>setView('training')}>📚 ট্রেনিং লাইব্রেরি</button>
-        {['বাংলায় একটা ছোট গল্প লিখুন','🔗 যেকোনো লিংক এখানে বসান — খুলে দেখে বলব ভেতরে কী আছে','ছবি বানাও: গ্রামের মাঠে পাঞ্জাবি-টুপি পরা ছেলে, কার্টুন স্টাইল','ভিডিও বানাও: গরিব বউয়ের ভালো মন — গ্রামের পরিবারের গল্প, শেষে শিক্ষা','ক্যারেক্টার বানাও: হিজাব পরা মিষ্টি মেয়ে কার্টুন','ভয়েস বানাও: আসসালামু আলাইকুম, আমি আপনার সহকারী','অ্যাপের ডিজাইন সাজাও — আমার অ্যাপটা কেমন হবে, রঙ/পেজ/বাটন সাজিয়ে অপশন দাও','মডেল বাছাই — কোন মডেল/ধরন ভালো হবে, সুবিধা-অসুবিধাসহ বুঝিয়ে দাও'].map(s=><button key={s} className="chip" onClick={()=>setInput(s)}>{s}</button>)}</div>}
+        {!msgs.length&&<div className="welcome"><h2>কী জানতে চান?</h2>
+        <p>নিচে লিখুন। সব ফিচার উপরে ডানদিকের ⋮ মেনুতে আছে।</p>
+        {['বাংলায় একটা ছোট গল্প লিখুন',
+          'ভিডিও বানাও: গরিব বউয়ের ভালো মন — গ্রামের গল্প',
+          'যেকোনো লিংক পাঠালে খুলে দেখে বলব ভেতরে কী আছে']
+          .map(s=><button key={s} className="chip"
+            onClick={()=>setInput(s)}>{s}</button>)}</div>}
         {msgs.map((m,i)=><div key={i} className={'msg '+m.role}><div className="bubble">{m.content}
           {m.file&&<div className="filecard">{m.file.summary}
             {!!m.file.frames?.length&&<div className="frames">{m.file.frames.map((f,j)=><img key={j} src={f} alt="ফ্রেম" onClick={()=>setFullImg(f)}/>)}</div>}</div>}
@@ -823,8 +901,7 @@ export default function App(){
 {!!m.candidates?.length&&<div className="candgrid">{m.candidates.map(cd=>
             <button key={cd.no} className="cand" onClick={()=>pickCandidate(cd)}>
               <img src={cd.url} alt={'অপশন '+cd.no}/><span>{cd.no} নম্বর — এটা বাছুন</span></button>)}</div>}
-          {m.video&&<><video preload="none" className="chatvid" src={m.video} controls playsInline/>
-          <button className="dlbtn" onClick={()=>saveDownload(m.video,'ai-chat-board-video.webm')}>⬇ ভিডিও ডাউনলোড (WebM)</button></>}
+          {m.video&&<VideoPlayer src={m.video} poster={m.videoPoster} fileName={m.videoName}/>}
           {m.audio&&<><audio className="chataudio" src={m.audio} controls/>
           <button className="dlbtn" onClick={()=>saveDownload(m.audio,'ai-chat-board-voice.mp3')}>⬇ ভয়েস ডাউনলোড (MP3)</button></>}
           {m.link&&<div className="linkcard">
@@ -843,7 +920,7 @@ export default function App(){
           </div>}
           {!m.link&&extractMedia(m.content).map((md,j)=>md.type==='image'
             ?<img key={j} className="chatimg" src={md.url} alt="ছবি" onClick={()=>setFullImg(md.url)}/>
-            :md.type==='video'?<video key={j} className="chatvid" src={md.url} controls/>
+            :md.type==='video'?<video key={j} preload="metadata" className="chatvid" src={md.url} controls playsInline/>
             :<YouTubeCard key={j} id={md.id} thumbnail={md.thumbnail}/>)}
           </div>
           {m.role==='assistant'&&<div className="meta"><span>{m.expert?'👤 '+m.expert+' • ':''}🤖 {m.by}{m.ms?` • ${(m.ms/1000).toFixed(1)} সেকেন্ড`:''}</span>
