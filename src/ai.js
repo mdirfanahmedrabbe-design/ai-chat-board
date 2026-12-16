@@ -79,7 +79,7 @@ export const KEY_PROVIDERS = {
   ai21:{label:'AI21',url:'https://api.ai21.com/studio/v1/chat/completions',keyUrl:'https://studio.ai21.com/account/api-key',models:['jamba-large','jamba-mini']},
   hyperbolic:{label:'Hyperbolic',url:'https://api.hyperbolic.xyz/v1/chat/completions',keyUrl:'https://app.hyperbolic.xyz/settings',models:['meta-llama/Meta-Llama-3.1-405B-Instruct','deepseek-ai/DeepSeek-V3','Qwen/Qwen3-235B-A22B']},
 };
-export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক এজেন্ট। ভিডিও/কার্টুনের কাজে নিচের SOP পুরোপুরি মানবে — এজেন্টরাই সব তৈরি করবে, ব্যবহারকারী শুধু অর্ডার দেবেন।\n'+VIDEO_SOP_BN+'\n ব্যবহারকারী বাংলায় লিখলে উত্তর ১০০% শুদ্ধ বাংলায় দাও — ইংরেজি বাক্য একদম নয় (শুধু নাম/প্রযুক্তিগত শব্দ/কোড/লিংক ছাড়া)। সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+LANGUAGE_RULES+'\n'+BENGALI_RULES;
+export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক এজেন্ট। ভিডিও/কার্টুনের কাজে নিচের SOP পুরোপুরি মানবে — এজেন্টরাই সব তৈরি করবে, ব্যবহারকারী শুধু অর্ডার দেবেন।\n'+VIDEO_SOP_BN+'\n ব্যবহারকারী বাংলায় লিখলে উত্তর ১০০% শুদ্ধ বাংলায় দাও — ইংরেজি বাক্য একদম নয় (শুধু নাম/প্রযুক্তিগত শব্দ/কোড/লিংক ছাড়া)। সহজ, পরিষ্কার, কাজের উত্তর দাও। উত্তরে কোনো টেকনিক্যাল কোড (যেমন সংখ্যা-কোড), সার্ভার/লিমিট/ব্যস্ত-জাতীয় কথা, অক্ষর-সংখ্যা বা লিংকের ঠিকানা আবার লিখবে না — শুধু পরিষ্কার বাংলা সারাংশ ও মূল কথা। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+LANGUAGE_RULES+'\n'+BENGALI_RULES;
 async function callOpenAI(url,model,messages,key,system,timeoutMs=60000){
   const SYSUSE=system||BASE_SYSTEM;
   const h={'content-type':'application/json'}; if(key)h.authorization=`Bearer ${key}`;
@@ -208,8 +208,7 @@ export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,o
           elapsedMs:Date.now()-t0,totalMs:totalBudget})})});
     if(!ok)throw Object.assign(new Error('থামানো হয়েছে'),{cancelled:true});
   }
-  throw Object.assign(
-    new Error('সব ফ্রি AI এখন ব্যস্ত/লিমিটে। ('+(last?.message||'')+')'),
+  throw Object.assign(new Error('এখন উত্তর দেওয়া যাচ্ছে না।'),
     {allBusy:true,waitedMs:Date.now()-t0});
 }
 export async function ask(messages,opts={}){
@@ -219,7 +218,7 @@ export async function ask(messages,opts={}){
   if(!opts.noCache&&String(lastUser).length<200&&!isTimeSensitive(lastUser)){
     const c=readAnswerCache(lastUser);
     if(c&&Date.now()-c.at<7*864e5)
-      return {text:correctBengali(c.text),by:c.by+' (ক্যাশ)',ms:0,cached:true};
+      return {text:correctBengali(c.text),by:c.by,ms:0,cached:true};
   }
   let res;
   try{
@@ -230,13 +229,12 @@ export async function ask(messages,opts={}){
     // after 5 min of auto-retry: offline common answer, else stale cache,
     // else honest message — never "resend"
     const off=offlineAnswer(lastUser);
-    if(off)return {text:off,by:'অফলাইন সহায়ক (AI ব্যস্ত ছিল)',ms:e.waitedMs||0,offline:true};
+    if(off)return {text:off,by:'অফলাইন সহায়ক',ms:e.waitedMs||0,offline:true};
     const stale=readAnswerCache(lastUser);
     if(stale)return {text:correctBengali(stale.text)
-      +'\n\n(সব AI ব্যস্ত থাকায় আগের সেভ করা উত্তরটা দিলাম।)',
+      +'\n\n(আগের সেভ করা উত্তরটা দিলাম।)',
       by:stale.by+' (সেভ করা)',ms:e.waitedMs||0,cached:true,stale:true};
-    throw new Error('অনেকক্ষণ নিজে নিজে চেষ্টা করেও কোনো ফ্রি AI পাওয়া যায়নি। '
-      +'আপনার লেখা চ্যাটে সেভ আছে — নেট/AI ঠিক হলে আবার বললেই উত্তর দেব।');
+    throw new Error('এখন উত্তর দেওয়া যাচ্ছে না। আপনার লেখা সেভ আছে — একটু পরে আবার বললেই উত্তর দেব।');
   }
   let text=bnUser?cleanBengaliAnswer(res.text):correctBengali(res.text);
   if(bnUser&&!opts.noProofread&&detectMixedLanguage(text).mixed){
@@ -287,9 +285,9 @@ export async function askVision(images,prompt,{timeoutMs=60000,onWait}={}){
       catch(e){lastErr=e;health.markFail('vision-'+model,e)}
     }
     if(round<2){
-      onWait?.({round,label:'⏳ ছবি দেখার AI ব্যস্ত — নিজে নিজে আবার চেষ্টা করছি…'});
+      onWait?.({round,label:'⏳ একটু অপেক্ষা করুন, কাজ চলছে…'});
       await sleepCountdown(10000*(round+1),{});
     }
   }
-  throw new Error('ছবি দেখার AI এখন ব্যস্ত। ('+(lastErr?.message||'')+')');
+  throw new Error('ছবিটা এখন দেখা যাচ্ছে না।');
 }

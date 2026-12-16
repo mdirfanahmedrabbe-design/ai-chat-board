@@ -1,8 +1,8 @@
 // In-app update (v3.3): checks version.json in the GitHub repo.
 // Same package + same signing key => new APK installs OVER the old one,
 // chats/memory/settings all stay. Never delete the app to update.
-export const APP_VERSION='4.3.0';
-export const APP_VERSION_CODE=22;
+export const APP_VERSION='4.4.0';
+export const APP_VERSION_CODE=23;
 export const VERSION_URL='https://raw.githubusercontent.com/mdirfanahmedrabbe-design/ai-chat-board/main/version.json';
 
 export function cmpVersion(a,b){
@@ -15,7 +15,7 @@ export function cmpVersion(a,b){
 }
 export async function checkUpdate(){
   const r=await fetch(VERSION_URL+'?t='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(15000)});
-  if(!r.ok)throw new Error('আপডেট তথ্য পাওয়া যায়নি (HTTP '+r.status+')');
+  if(!r.ok)throw Object.assign(new Error('আপডেট তথ্য পাওয়া যায়নি'),{status:r.status});
   const v=await r.json();
   const newer=cmpVersion(v.version,APP_VERSION)>0&&
     (Number(v.versionCode)||0)>APP_VERSION_CODE&&

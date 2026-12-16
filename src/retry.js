@@ -41,12 +41,8 @@ export class ModelHealth{
   }
 }
 export const bnNum=n=>Number(n).toLocaleString('bn-BD');
-export function waitLabelBn({round,waitMs,elapsedMs,totalMs}){
-  const left=Math.max(0,Math.round((totalMs-elapsedMs)/1000));
-  return `⏳ সব ফ্রি AI এখন ব্যস্ত — নিজে নিজে আবার চেষ্টা করছি `
-    +`(চেষ্টা ${bnNum(round+1)}, ${bnNum(Math.ceil(waitMs/1000))} সেকেন্ড পর, `
-    +`আরো সর্বোচ্চ ${bnNum(left)} সেকেন্ড)। আপনি কিছু পাঠাবেন না, অপেক্ষা করুন।`;
-}
+// v4.4: ONE minimal wait message — no "ব্যস্ত", no countdown spam.
+export function waitLabelBn(){return '⏳ একটু অপেক্ষা করুন, কাজ চলছে…'}
 // sleep with 1s countdown ticks; resolves false if cancelled
 export function sleepCountdown(ms,{onTick,signal}={}){
   return new Promise(resolve=>{

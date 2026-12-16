@@ -70,12 +70,12 @@ export async function runTeam({task,keys={},choice='auto',rules='',memoryText=''
       onLog?.({kind:'done',text:`✅ ${e.emoji} ${e.name_bn} শেষ (${r.by})`});
       return {...st,text:cleanBengaliAnswer(r.text),by:r.by,expert:e};
     }catch(err){
-      onLog?.({kind:'error',text:`⚠️ ${e.name_bn}: ${err.message}`});
+      onLog?.({kind:'error',text:`⚠️ ${e.name_bn}: এখন উত্তর দেওয়া যাচ্ছে না`});
       return {...st,text:'',by:'',expert:e,error:err.message};
     }
   });
   const ok=parts.filter(p=>p.text);
-  if(!ok.length)throw new Error('টিম অনেকক্ষণ নিজে নিজে চেষ্টা করেও কোনো ফ্রি AI পায়নি — কাজটা সেভ আছে');
+  if(!ok.length)throw new Error('এখন উত্তর দেওয়া যাচ্ছে না — কাজটা সেভ আছে');
   onLog?.({kind:'step',text:'🧭 কোঅর্ডিনেটর সবার কাজ মিলিয়ে চূড়ান্ত উত্তর সাজাচ্ছেন…'});
   let final='';
   try{

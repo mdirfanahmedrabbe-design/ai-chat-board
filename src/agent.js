@@ -4,6 +4,7 @@
 import {askRaw} from './ai.js';
 import {execTool,TOOL_NAMES} from './github.js';
 import {correctBengali} from './spell.js';
+import {friendlyErrorBn,cleanLinkNote} from './clean.js';
 
 import {VIDEO_SOP_BN} from './sop.js';
 export const DEFAULT_RULES=VIDEO_SOP_BN+'\n'+`- সব উত্তর ও ব্যাখ্যা বাংলায়, সহজ ভাষায়, শুদ্ধ বানানে (হইছে নয় হয়েছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার)। শিরোনাম/ভয়েসওভারেও শুদ্ধ বাংলা।
@@ -100,15 +101,15 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
       }catch(e){
         if(!e.allBusy)throw e;
         const wait=Math.min(15*(round+1),60);
-        onLog?.({kind:'wait',text:`⏳ সব ফ্রি AI ব্যস্ত — ${wait} সেকেন্ড অপেক্ষা করে সেখান থেকেই আবার শুরু হবে (কাজ থামবে না)`});
+        onLog?.({kind:'wait',text:'⏳ একটু অপেক্ষা করুন, কাজ চলছে…'});
         await sleep(wait*1000);
       }
     }
-    if(!reply){onLog?.({kind:'error',text:'⚠️ সব ফ্রি AI অনেকক্ষণ ব্যস্ত — কাজ এখানেই থামল, পরে আবার শুরু করুন।'});return state;}
+    if(!reply){onLog?.({kind:'error',text:'⚠️ এখন কাজটা এগোনো যাচ্ছে না — পরে আবার শুরু করুন।'});return state;}
     let action;
     try{action=parseAction(reply.text);parseFails=0;}
     catch(e){
-      if(++parseFails>3){onLog?.({kind:'error',text:'⚠️ AI ঠিকমতো JSON দিচ্ছে না, কাজ থামল। আবার চেষ্টা করুন।'});return state;}
+      if(++parseFails>3){onLog?.({kind:'error',text:'⚠️ কাজটা ঠিকমতো এগোয়নি, থামল। আবার চেষ্টা করুন।'});return state;}
       state.lastResult='ভুল ফরম্যাট: '+e.message+'। শুধু JSON দাও।';
       onLog?.({kind:'wait',text:'↩️ AI-র উত্তর ঠিক ফরম্যাটে ছিল না, আবার বলা হচ্ছে…'});
       continue;
@@ -130,7 +131,7 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
       if(action.tool==='make_voice')onLog?.({kind:'make_voice',text:'🎙 ভয়েস বানানো হচ্ছে…',voiceText:action.args.text||'',voiceStyle:action.args.style||''});
       if(result.video_url)onLog?.({kind:'video',text:'🎬 '+(result.title||result.video_url),video:result.video_url});
       if(action.tool.startsWith('composio_'))onLog?.({kind:'step',text:'🔌 '+(result.note_bn||action.tool)});
-      if(action.tool==='open_link')onLog?.({kind:'link',text:'🔗 '+result.summary+(result.note_bn?' — '+result.note_bn:'')});
+      if(action.tool==='open_link')onLog?.({kind:'link',text:'🔗 '+result.summary+(cleanLinkNote(result.note_bn)?' — '+cleanLinkNote(result.note_bn):'')});
       if(action.tool==='create_or_update_file'){
         state.filesChanged.push(action.args.path);
         onLog?.({kind:'commit',text:`📝 ${action.args.path} ${result.created?'তৈরি':'আপডেট'} — commit ${result.commit||''}`,url:result.commit_url});
@@ -140,7 +141,7 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
     }catch(e){
       state.steps.push({tool:action.tool,thought_bn:action.thought_bn,resultSummary:'ভুল: '+e.message});
       state.lastResult='Tool ভুল: '+e.message+'। অন্য উপায়ে চেষ্টা করো বা done দিয়ে জানাও।';
-      onLog?.({kind:'error',text:'⚠️ '+e.message});
+      onLog?.({kind:'error',text:'⚠️ '+friendlyErrorBn(e)});
       if(/token লাগবে|workflow.*permission/.test(e.message)){onLog?.({kind:'error',text:'🔑 সার্ভারে GitHub token বসানো হয়নি — Muse-কে জানান, সার্ভারে বসিয়ে দেবে।'});return state;}
     }
   }

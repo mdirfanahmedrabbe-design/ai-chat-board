@@ -2,6 +2,8 @@
 const readAs=(f,m)=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r[m](f)});
 export async function processFile(f){
   const name=f.name,size=f.size,type=f.type||'';
+  const limit=type.startsWith('video/')?50*1024*1024:15*1024*1024;
+  if(size>limit)throw new Error('ফাইল অনেক বড় ('+Math.round(size/1048576)+' MB)। সর্বোচ্চ '+(limit/1048576)+' MB পর্যন্ত দিন।');
   if(type.startsWith('image/')){
     const url=await readAs(f,'readAsDataURL');
     const small=await shrinkImage(url).catch(()=>url);
@@ -11,7 +13,7 @@ export async function processFile(f){
     const url=URL.createObjectURL(f);
     const {frames,duration,w,h}=await videoFrames(url).catch(()=>({frames:[],duration:0,w:0,h:0}));
     return {kind:'video',name,size,dataUrl:'',videoUrl:url,frames,images:frames,file:f,duration,w,h,
-      summary:`🎬 ভিডিও: ${name} • ${Math.round(duration)} সেকেন্ড • ${w}×${h} • ${frames.length}টা ফ্রেম বের করা হয়েছে`};
+      summary:`🎬 ভিডিও: ${name} • ${Math.round(duration)} সেকেন্ড`};
   }
   if(/\.zip$/i.test(name)||type.includes('zip')){
     const buf=await readAs(f,'readAsArrayBuffer');
@@ -27,11 +29,15 @@ export async function processFile(f){
     const buf=await readAs(f,'readAsArrayBuffer');
     const text=await pdfText(buf).catch(()=>'');
     return {kind:'pdf',name,size,images:[],text,
-      summary:`📄 PDF: ${name} • ${text?text.length+' অক্ষর লেখা বের করা হয়েছে':'লেখা বের করা যায়নি (স্ক্যান করা PDF হতে পারে)'}`};
+      summary:`📄 PDF: ${name}${text?'':' • লেখা পড়া যায়নি (স্ক্যান করা PDF হতে পারে)'}`};
   }
+  if(type.startsWith('audio/'))return {kind:'audio',name,size,images:[],text:'',
+    summary:'🎙 অডিও: '+name+' — ভয়েস/লেখা পেতে বলুন কী জানতে চান'};
+  if(!/\.(txt|md|json|csv|html|js|jsx|css|xml|log)$/i.test(name)&&!type.startsWith('text/'))
+    throw new Error('এই ধরনের ফাইল পড়া যায় না ('+name+')। ছবি, ভিডিও, PDF, TXT, JSON, CSV বা ZIP দিন।');
   const text=await readAs(f,'readAsText').catch(()=>'');
   return {kind:'text',name,size,images:[],text:String(text).slice(0,30000),
-    summary:`📝 ফাইল: ${name} • ${String(text).length} অক্ষর`};
+    summary:`📝 ফাইল: ${name}`};
 }
 function shrinkImage(url){
   return new Promise((res,rej)=>{const im=new Image();im.onload=()=>{
@@ -58,7 +64,7 @@ function videoFrames(url,remote=false){
       }
       res({frames,duration:dur,w:v.videoWidth,h:v.videoHeight});
     };
-    v.onerror=rej;
+    v.onerror=rej; setTimeout(()=>rej(new Error('ভিডিও পড়তে দেরি হচ্ছে')),25000);
   });
 }
 function zipList(buf){

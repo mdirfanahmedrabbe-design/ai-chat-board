@@ -140,9 +140,9 @@ const chunks=(text,n=180)=>{const out=[];let cur='';
 async function fetchAudio(url,timeoutMs=15000){
   const r=await fetch(url,{signal:AbortSignal.timeout(Math.max(1000,timeoutMs))});
   const type=r.headers.get('content-type')||'';
-  if(!r.ok||!(type.includes('audio')||type.includes('octet-stream')))throw new Error('TTS '+r.status);
+  if(!r.ok||!(type.includes('audio')||type.includes('octet-stream')))throw new Error('ভয়েস তৈরি হয়নি');
   const buf=await r.arrayBuffer();
-  if(buf.byteLength<1000)throw new Error('TTS খালি');
+  if(buf.byteLength<1000)throw new Error('ভয়েস তৈরি হয়নি');
   return buf;
 }
 // Returns {url,by,downloadable,preset} — mp3 blob URL when possible.
@@ -171,7 +171,7 @@ export async function makeVoice(text,preset=VOICE_PRESETS[0],{allowDevice=true,t
     speechSynthesis.cancel(); speechSynthesis.speak(u);
     return {url:'',by:'ফোনের ভয়েস '+preset.label+' (শুধু শোনা যাবে, ফাইল হবে না)',downloadable:false,preset,spoken:true};
   }
-  throw new Error('ভয়েস সেবা এখন ব্যস্ত — ১ মিনিট পরে আবার চেষ্টা করুন');
+  throw new Error('ভয়েস এখন তৈরি করা যাচ্ছে না — একটু পরে আবার বলুন');
 }
 async function voiceBuffer(ctx,text,preset,timeoutMs=TIMEOUTS.voiceScene){
   try{
@@ -408,7 +408,7 @@ function recorderFor(canvas,audioStream){
   if(audioStream)for(const tr of audioStream.getAudioTracks())stream.addTrack(tr);
   const mime=window.MediaRecorder
     ?pickRecorderMime(m=>MediaRecorder.isTypeSupported(m)):'';
-  if(!mime)throw new Error('এই ফোনে ভিডিও রেকর্ড সাপোর্ট নেই (MediaRecorder)');
+  if(!mime)throw new Error('এই ফোনে ভিডিও তৈরি করা যাচ্ছে না');
   const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:1400000});
   const parts=[];rec.ondataavailable=e=>e.data.size&&parts.push(e.data);
   const done=new Promise((res,rej)=>{rec.onstop=()=>res(new Blob(parts,{type:mime.split(';')[0]}));rec.onerror=e=>rej(new Error('ভিডিও রেকর্ডে সমস্যা হয়েছে'))});
@@ -814,7 +814,7 @@ export function qaVideo({targetSeconds,actualSeconds,scenesRendered,sceneCount,
       ?'🔍 QA এজেন্ট: সমস্যা পেয়েছি — '+problems.join('; ')+'। '
       :'🔍 QA এজেন্ট: যাচাই ঠিক আছে — দৈর্ঘ্য '+actualSeconds+' সেকেন্ড, '+
        scenesRendered+'/'+sceneCount+' দৃশ্য, ক্যারেক্টার '+
-       (characterSource==='ai'?'এজেন্টের বানানো':'আঁকা (AI ব্যস্ত ছিল)')+
+       (characterSource==='ai'?'এজেন্টের বানানো':'আঁকা')+
        (bgRejected?', '+bgRejected+'টা খারাপ ব্যাকগ্রাউন্ড বাতিল করা হয়েছে':'')+'। ')+
        (frameQa?frameQa.report_bn:'')};
 }
@@ -923,7 +923,7 @@ async function renderScenesVideoOnce(scenes,{aspect='16:9',voiceover=true,preset
       characterSource=anyAi?'ai':'puppet';
       onProgress?.(anyAi
         ?'🎭 ক্যারেক্টার ডিজাইনার এজেন্ট ক্যারেক্টার বানিয়েছে, অ্যানিমেটর এজেন্ট নড়াচড়া বসাচ্ছে…'
-        :'🎭 AI ক্যারেক্টার সেবা ব্যস্ত — আঁকা ক্যারেক্টার দিয়ে বানাচ্ছি (QA জানিয়ে দেবে)');
+        :'🎭 আঁকা ক্যারেক্টার দিয়ে বানাচ্ছি');
     }else characterSource='ai';
     for(let b=0;b<list.length;b+=BATCH){
       const batch=list.slice(b,b+BATCH);

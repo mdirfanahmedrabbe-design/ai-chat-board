@@ -12,6 +12,7 @@ import {testToken,testServer} from './github.js';
 import {composioStatus} from './composio.js';
 import {imageUrl,isImageRequest,extractMedia,youtubeIdFrom,youtubeEmbedUrl,youtubeWatchUrl,youtubeThumb,embedBlocked,openExternal,saveDownload,copyText} from './media.js';
 import {extractUrls,classifyUrl,openLink,linkContext,linkQuestion} from './link.js';
+import {WAIT_LABEL,cleanLinkAnswer,withYoutubeHint,cleanLinkNote,cleanLinkSummary,cleanTechnicalText,cleanByLabel,friendlyErrorBn} from './clean.js';
 import {REFERENCE_VIDEOS,collectReference,analysisPrompt,fallbackAnalysis,teamDiscussion,discussionPrompt,wantsCaptions} from './watch.js';
 import {TIMEOUTS,runStage,watchReferencesTimed,createCancelToken,isCancelled,sceneCountForRequest,limitScenes,parseDurationMinutes,targetSecondsForRequest} from './pipeline.js';
 import {parseStudioCommand,loadProjects,saveProjects,mergeProjects} from './studioProject.js';
@@ -84,14 +85,8 @@ const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{
 // strip them from persisted chats/log (text/memory always stay).
 const stripHeavy=x=>JSON.parse(JSON.stringify(x,(k,v)=>
   typeof v==='string'&&(v.startsWith('blob:')||(v.startsWith('data:')&&v.length>120000))?'':v));
-export function friendlyError(e){
-  const m=String(e?.message||e||'');
-  if(/429|লিমিট|ব্যস্ত|allBusy/i.test(m))return 'সব ফ্রি AI ব্যস্ত ছিল — অ্যাপ নিজে নিজে অনেকক্ষণ চেষ্টা করেছে। আপনার লেখা সেভ আছে।';
-  if(/timeout|timed out|AbortError/i.test(m))return 'সময় বেশি লাগছে — ইন্টারনেট ধীর হতে পারে। আপনার লেখা সেভ আছে।';
-  if(/Failed to fetch|NetworkError|network|ইন্টারনেট/i.test(m))return 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। নেট চালু হলেই আবার বলুন, আপনার লেখা সেভ আছে।';
-  if(/HTTP 5\d\d/.test(m))return 'সার্ভারে সমস্যা হচ্ছে। আপনার লেখা সেভ আছে।';
-  return m||'কিছু একটা ভুল হয়েছে। আপনার লেখা সেভ আছে।';
-}
+// v4.4: never show codes/"ব্যস্ত"/raw server text to the user.
+export function friendlyError(e){return friendlyErrorBn(e)}
 export default function App(){
   const [chats,setChats]=useState(()=>{const v=load('acb.chats',[]);return Array.isArray(v)?v.filter(c=>c&&Array.isArray(c.msgs)):[]});
   const [active,setActive]=useState(()=>load('acb.active',null));
@@ -187,7 +182,7 @@ export default function App(){
       cloudReady.current=true;
       return merged||true;
     }catch(e){
-      setCloudMsg('☁️ ক্লাউড মেমোরি এখনো চালু হয়নি ('+e.message+') — ফোনের মেমোরি ঠিক আছে');
+      setCloudMsg('☁️ ক্লাউড মেমোরি এখনো চালু হয়নি — ফোনের মেমোরি ঠিক আছে');
       return null;
     }
   }
@@ -201,7 +196,7 @@ export default function App(){
         return sig(merged)===sig(m)?m:merged;});
       setCloudMsg('☁️ ক্লাউডে সেভ হয়েছে '+new Date().toLocaleTimeString('bn-BD')+' — চ্যাট মুছলেও/আপডেট করলেও মনে থাকবে');
       return true;
-    }catch(e){ if(manual)setCloudMsg('☁️ ক্লাউডে সেভ হয়নি: '+e.message); return false; }
+    }catch(e){ if(manual)setCloudMsg('☁️ ক্লাউডে সেভ হয়নি — ফোনের মেমোরি ঠিক আছে'); return false; }
   }
   useEffect(()=>{cloudRestore().then(ok=>{if(ok!==null)cloudPush()})},[]);
   const syncTimer=useRef(null);
@@ -400,7 +395,7 @@ export default function App(){
     const c=chat; if(!c)return;
     pushDone(c,{role:'assistant',content:'✅ নম্বর '+cand.no+' বাছাই হয়েছে, লাইব্রেরিতে সেভ হলো।'+(pendingVideo?' এখন সেইটা দিয়ে ভিডিও বানাচ্ছি…':' এখন বলুন: ভিডিও বানাও: আপনার গল্প'),by:'সিস্টেম'});
     if(pendingVideo){const q=pendingVideo;setPendingVideo('');setBusy(true);
-      try{await doMakeVideo(c,q)}catch(e){pushDone(c,{role:'assistant',content:isCancelled(e)?'⏹ ভিডিও বানানো থামানো হয়েছে।':'⚠️ '+e.message,by:'সিস্টেম'})}
+      try{await doMakeVideo(c,q)}catch(e){pushDone(c,{role:'assistant',content:isCancelled(e)?'⏹ ভিডিও বানানো থামানো হয়েছে।':'⚠️ '+friendlyError(e),by:'সিস্টেম'})}
       finally{setBusy(false);setBusyLabel('AI লিখছে…')}}
   }
   // v3.5 link reader: any link (webpage/YouTube/Facebook/TikTok/Instagram/
@@ -411,9 +406,9 @@ export default function App(){
     setBusyLabel('🔗 লিংক খুলছি…');
     const r=await openLink(url);
     const question=linkQuestion(q,url);
-    const card={kind:r.kind,url:r.url,finalUrl:r.finalUrl,title:r.title,
-      author:r.author||'',summary:r.summary,thumbnail:r.thumbnail,embed:r.embed,
-      loginWall:r.loginWall,note_bn:r.note_bn,frames:r.frames||[]};
+    const card={kind:r.kind,id:r.id||'',url:r.url,finalUrl:r.finalUrl,title:r.title,
+      author:r.author||'',summary:cleanLinkSummary(r),thumbnail:r.thumbnail,embed:r.embed,
+      loginWall:r.loginWall,note_bn:cleanLinkNote(r.note_bn),frames:r.frames||[]};
     let answer='',by='',ms;
     const visionImgs=r.kind==='image'?[r.url]:(r.text||r.transcript)?[]
       :r.frames?.length?r.frames
@@ -437,9 +432,12 @@ export default function App(){
          keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,question)
            +'\nশুধু লিংকের তথ্য থেকেই উত্তর দাও, বাইরের আন্দাজ নয়। যা পাওয়া যায়নি সৎভাবে জানাও। কখনো বলবে না লিংক খুলতে বা ব্রাউজ করতে পারো না — অ্যাপ লিংক খুলে তথ্য দিয়েছে।',
          onStatus:(id,s)=>setStatus(p=>({...p,[id]:s})),
-         onWait:w=>setBusyLabel(w.label)});
+         onWait:()=>setBusyLabel(WAIT_LABEL)});
       answer=res.text;by=res.by;ms=res.ms;
     }
+    // v4.4: clean Bengali summary only — no URL echo, no codes/counts.
+    answer=cleanLinkAnswer(answer);
+    if(r.kind==='youtube')answer=withYoutubeHint(answer);
     if(urls.length>1)answer+='\n\n(আরো '+(urls.length-1)+'টা লিংক ছিল — একটা করে পাঠালে প্রতিটা খুলে দেখব।)';
     pushDone(c,{role:'assistant',content:answer,by,ms,expert:'🔗 লিংক পাঠক',
       link:card,image:r.kind==='image'?r.url:'',
@@ -505,7 +503,7 @@ export default function App(){
           try{
             setBusyLabel('🎬 লিংকের ভিডিও নামানো হচ্ছে…');
             const resp=await fetch(linkUrls[0]);
-            if(!resp.ok)throw new Error('HTTP '+resp.status);
+            if(!resp.ok)throw Object.assign(new Error('ভিডিও নামানো যায়নি'),{status:resp.status});
             const blob=await resp.blob();
             if(blob.size>80*1024*1024)throw new Error('ভিডিও অনেক বড়');
             const att2=await processFile(new File([blob],'link-video.mp4',{type:blob.type||'video/mp4'}));
@@ -531,7 +529,7 @@ export default function App(){
       if(!att&&isCalcRequest(q)){
         const expr=q.replace(/^(হিসাব|ক্যালকুলেটর|calc)[:：]?/i,'').replace(/[=？?]$/,'').trim();
         let out; try{out='🧮 '+expr+' = '+calc(expr).toLocaleString('bn-BD')}
-        catch(e){out='⚠️ '+e.message}
+        catch(e){out='⚠️ '+friendlyError(e)}
         pushDone(withQ,{role:'assistant',content:out,by:'ক্যালকুলেটর',expert:'🧰 টুলস'});return;
       }
       if(!att&&isQrRequest(q)){
@@ -596,14 +594,14 @@ export default function App(){
       const expert=pickExpert(q||att?.summary||'');
       const expertChoice=choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice;
       let know=''; try{know=(await import('./knowledge.js')).knowledgePrompt(q)}catch{}
-      const {text,by,ms}=cached?{...cached,text:correctBengali(cached.text),by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s})),
-        onWait:w=>setBusyLabel(w.label)});
+      const {text,by,ms}=cached?{...cached,text:correctBengali(cached.text),by:cached.by}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s})),
+        onWait:()=>setBusyLabel(WAIT_LABEL)});
       if(!cached&&!att&&q.length<200)try{localStorage.setItem(cacheKey,JSON.stringify({text,by,at:Date.now()}))}catch{}
       const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:text,by,ms,expert:expert.emoji+' '+expert.name_bn}]};
       setChats(prev=>[done,...prev.filter(x=>x.id!==c.id)]);
     }catch(e){
       const done=isCancelled(e)
-        ?{...withQ,msgs:[...withQ.msgs,{role:'assistant',content:'⏹ ভিডিও বানানো থামানো হয়েছে। আবার বললেই নতুন করে শুরু হবে — রেফারেন্স দেখা থাকলে ক্যাশ থেকে দ্রুত হবে।',by:'সিস্টেম'}]}
+        ?{...withQ,msgs:[...withQ.msgs,{role:'assistant',content:'⏹ ভিডিও বানানো থামানো হয়েছে। আবার বললেই নতুন করে শুরু হবে — রেফারেন্স দেখা থাকলে দ্রুত হবে।',by:'সিস্টেম'}]}
         :{...withQ,msgs:[...withQ.msgs,{role:'assistant',content:'⚠️ '+friendlyError(e),by:'সিস্টেম',error:true,retry:q}]};
       setChats(prev=>[done,...prev.filter(x=>x.id!==c.id)]);
     }finally{setBusy(false);setBusyLabel('AI লিখছে…')}
@@ -623,7 +621,7 @@ export default function App(){
         upLog('🤖 অটো আপগ্রেড চালু — ছোট উন্নতি নিজে করছি: '+small.title_bn);
         await implementUpgrade(small);
       }
-    }catch(e){upLog('⚠️ নিজের পরীক্ষা হয়নি: '+e.message)}
+    }catch(e){upLog('⚠️ নিজের পরীক্ষা হয়নি: '+friendlyError(e))}
     finally{setUpgradeBusy(false)}
   }
   async function implementUpgrade(sugg){
@@ -642,7 +640,7 @@ export default function App(){
         onLog:e=>setAgentLog(prev=>[...prev,e])});
       upLog(st?.done?'✅ আপগ্রেড কাজ শেষ — নতুন APK তৈরি হলে আপডেট বাটনে পাবেন':'⏳ আপগ্রেড অসম্পূর্ণ — কাজ মোডের লগ দেখুন');
       setMemory(m=>addNote(m,'নিজের আপগ্রেড: '+sugg.title_bn+' — '+(st?.done?'শেষ':'অসম্পূর্ণ'),'কাজ','আপগ্রেড'));
-    }catch(e){upLog('⚠️ আপগ্রেড ভুল: '+e.message)}
+    }catch(e){upLog('⚠️ আপগ্রেড হয়নি: '+friendlyError(e))}
     finally{setAgentBusy(false)}
   }
   async function startTeam(){
@@ -657,7 +655,7 @@ export default function App(){
       setTeamResult(r.text);
       setTasks(prev=>[{goal:g,repo:'৫০০ বিশেষজ্ঞ টিম',at:new Date().toISOString(),done:true,files:[]},...prev]);
       setMemory(m=>addNote(m,'টিমের কাজ: '+g+' — শেষ ('+r.team.map(e=>e.name_bn).join(', ')+')','কাজ','টিম'));
-    }catch(e){setAgentLog(prev=>[...prev,{kind:'error',text:'⚠️ '+e.message}])}
+    }catch(e){setAgentLog(prev=>[...prev,{kind:'error',text:'⚠️ '+friendlyError(e)}])}
     finally{setAgentBusy(false)}
   }
   async function startAgent(){
@@ -673,7 +671,7 @@ export default function App(){
       setTasks(prev=>[{goal:g,repo:repo.trim(),at:new Date().toISOString(),done:!!st?.done,
         files:st?.filesChanged||[]},...prev]);
       setMemory(m=>addNote(m,`কাজ: ${g} (${repo.trim()}) — ${st?.done?'শেষ':'অসম্পূর্ণ'}${st?.filesChanged?.length?', ফাইল: '+st.filesChanged.join(', '):''}`,'কাজ','কাজ মোড'));
-    }catch(e){setAgentLog(prev=>[...prev,{kind:'error',text:'⚠️ '+e.message}])}
+    }catch(e){setAgentLog(prev=>[...prev,{kind:'error',text:'⚠️ '+friendlyError(e)}])}
     finally{setAgentBusy(false)}
   }
   const dot=s=>s==='healthy'?'🟢':s==='limited'||s==='error'?'🔴':s==='trying'?'🟡':'⚪';
@@ -726,7 +724,7 @@ export default function App(){
     {view==='settings'&&<main className="panel"><h2>AI সেটিংস</h2>
       <label>মডেল বাছুন</label>
       <select value={choice} onChange={e=>setChoice(e.target.value)}>
-        <option value="auto">অটো (সেরা — একটা ব্যস্ত হলে পরেরটা)</option>
+        <option value="auto">অটো (সেরা — একটা সাড়া না দিলে পরেরটা)</option>
         {FREE_MODELS.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
       <h3>🤖 AI তালিকা — মোট {FREE_MODELS.length}টা key-ছাড়া + {srv.reduce((a,p)=>a+p.models.length,0)}টা সার্ভার মডেল চালু ({srv.length}/{SERVER_PROVIDERS.length} প্রোভাইডার বসানো, মোট {SERVER_PROVIDERS.reduce((a,p)=>a+p.models.length,0)}টা সার্ভার মডেলের ব্যবস্থা)</h3>
@@ -748,13 +746,13 @@ export default function App(){
         <button className="big alt" onClick={async()=>{try{const c=await composioStatus();
           setCompMsg(c.keySet?'🟢 সার্ভারে যুক্ত — 🔌 বাটনে গিয়ে অ্যাপগুলো একবার করে Connect করুন'
             :'🟡 key সার্ভারে বসানো বাকি — Muse বসিয়ে দিলেই চালু হবে')}
-          catch(e){setCompMsg('⚠️ '+e.message)}}}>Composio অবস্থা দেখুন</button>
+          catch(e){setCompMsg('⚠️ '+friendlyError(e))}}}>Composio অবস্থা দেখুন</button>
         <button className="big" onClick={()=>setView('composio')}>🔌 Composio অ্যাপগুলো খুলুন</button>
       </div>
       <h3>🐙 GitHub — সার্ভার মোড (ready) ✅</h3>
       <div className="keybox">
         <p>✅ সব তৈরি — আপনাকে কিছুই বসাতে হবে না। AI সার্ভারের মাধ্যমে আপনার GitHub প্রজেক্টে কাজ করবে।</p>
-        <button className="big alt" onClick={async()=>{try{const h=await testServer();setGhMsg(h.tokenSet?'✅ সার্ভার ঠিক আছে, GitHub যুক্ত':'⚠️ সার্ভার চালু, token বসানো বাকি')}catch(e){setGhMsg('⚠️ '+e.message)}}}>সার্ভার পরীক্ষা করুন</button>
+        <button className="big alt" onClick={async()=>{try{const h=await testServer();setGhMsg(h.tokenSet?'✅ সার্ভার ঠিক আছে, GitHub যুক্ত':'⚠️ সার্ভার চালু, token বসানো বাকি')}catch(e){setGhMsg('⚠️ '+friendlyError(e))}}}>সার্ভার পরীক্ষা করুন</button>
         {ghMsg&&<p>{ghMsg}</p>}
         <details><summary>অ্যাডভান্সড: নিজের token ব্যবহার (ঐচ্ছিক)</summary>
         <p>নিজের token বসালে সরাসরি সেটা দিয়ে কাজ হবে। token শুধু এই ফোনেই থাকবে।</p>
@@ -766,14 +764,14 @@ export default function App(){
         </ol>
         {ghToken&&<p>✅ token সেভ আছে: {maskKey(ghToken)} <button onClick={()=>{setGhToken('');setGhMsg('')}}>মুছুন</button></p>}
         <textarea placeholder="GitHub token বসান (ghp_…)" id="gh-token" rows={2}/>
-        <button className="big" onClick={async()=>{const v=document.getElementById('gh-token').value.trim();if(v){setGhToken(v);document.getElementById('gh-token').value='';try{const u=await testToken(v);setGhMsg('✅ যুক্ত হয়েছে: @'+u.login)}catch(e){setGhMsg('⚠️ '+e.message)}}}}>token সেভ ও পরীক্ষা করুন</button>
-        {ghToken&&<button className="big alt" onClick={async()=>{try{const u=await testToken(ghToken);setGhMsg('✅ ঠিক আছে: @'+u.login)}catch(e){setGhMsg('⚠️ '+e.message)}}}>আবার পরীক্ষা করুন</button>}
+        <button className="big" onClick={async()=>{const v=document.getElementById('gh-token').value.trim();if(v){setGhToken(v);document.getElementById('gh-token').value='';try{const u=await testToken(v);setGhMsg('✅ যুক্ত হয়েছে: @'+u.login)}catch(e){setGhMsg('⚠️ '+friendlyError(e))}}}}>token সেভ ও পরীক্ষা করুন</button>
+        {ghToken&&<button className="big alt" onClick={async()=>{try{const u=await testToken(ghToken);setGhMsg('✅ ঠিক আছে: @'+u.login)}catch(e){setGhMsg('⚠️ '+friendlyError(e))}}}>আবার পরীক্ষা করুন</button>}
         </details>
       </div>
       <h3>📜 আমার নিয়ম (AI সব কাজে মানবে)</h3>
       <textarea rows={6} value={rules} onChange={e=>setRules(e.target.value)}/>
       <button className="big alt" onClick={()=>setRules(DEFAULT_RULES)}>আগের নিয়ম ফিরিয়ে আনুন</button>
-      <p className="note">সৎ কথা: ফ্রি AI-র লিমিট আছে। এই অ্যাপ অনেকগুলো ফ্রি মডেল ঘুরিয়ে ব্যবহার করে, তাই লিমিট সহজে শেষ হয় না — একটা ব্যস্ত হলে অটোমেটিক পরেরটা উত্তর দেয়।</p>
+      <p className="note">সৎ কথা: ফ্রি AI-র লিমিট আছে। এই অ্যাপ অনেকগুলো ফ্রি মডেল ঘুরিয়ে ব্যবহার করে, তাই সহজে থামে না — একটা সাড়া না দিলে অটোমেটিক পরেরটা উত্তর দেয়।</p>
     </main>}
     {view==='memory'&&<main className="panel"><h2>🧠 মেমোরি — সব মনে রাখে</h2>
       <p className="note">আগে-পরের সব চ্যাট ও কাজ থেকে তথ্য, পছন্দ আর নিয়ম এখানে থাকে। প্রতিটা চ্যাট/কাজে AI এগুলো দেখে উত্তর দেয়। মেমোরি ফোনে + <b>ক্লাউডে</b> দুই জায়গাতেই থাকে — চ্যাট মুছলে, অ্যাপ আপডেট করলে, এমনকি আবার ইনস্টল করলেও সব মনে থাকবে।</p>
@@ -796,7 +794,7 @@ export default function App(){
       <textarea rows={3} id="mem-import" placeholder="Export করা JSON এখানে বসিয়ে Import চাপুন"/>
       <button className="big alt" onClick={()=>{try{const r=importMemory(document.getElementById('mem-import').value);
         setMemory(r.memory);if(r.chats)setChats(r.chats);if(r.tasks)setTasks(r.tasks);
-        setMemMsg('✅ মেমোরি Import হয়েছে: '+r.memory.notes.length+' বিষয়')}catch(e){setMemMsg('⚠️ '+e.message)}}}>⬆ মেমোরি Import করুন</button>
+        setMemMsg('✅ মেমোরি Import হয়েছে: '+r.memory.notes.length+' বিষয়')}catch(e){setMemMsg('⚠️ '+friendlyError(e))}}}>⬆ মেমোরি Import করুন</button>
       <h3>সব মেমোরি মোছা (আলাদা বাটন)</h3>
       <p className="note">চ্যাট মোছা আর মেমোরি মোছা আলাদা। এটা চাপলে ফোন + ক্লাউড দুই জায়গা থেকেই সব মেমোরি মুছে যাবে।</p>
       <button className="big stop" onClick={async()=>{
@@ -804,7 +802,7 @@ export default function App(){
         if(!confirm('আবার নিশ্চিত করুন — এটা ফেরানো যাবে না।'))return;
         setMemory({notes:[],deleted:[],migrated:true});
         try{await deleteCloudMemory();setMemMsg('🗑 সব মেমোরি মোছা হয়েছে (ফোন + ক্লাউড)')}
-        catch(e){setMemMsg('ফোনের মেমোরি মোছা হয়েছে, ক্লাউডে হয়নি: '+e.message)}
+        catch(e){setMemMsg('ফোনের মেমোরি মোছা হয়েছে, ক্লাউডে হয়নি')}
       }}>🗑 সব মেমোরি মুছুন</button>
     </main>}
     {view==='upgrade'&&<main className="panel"><h2>🔄 নিজে নিজে আপগ্রেড</h2>
@@ -814,7 +812,7 @@ export default function App(){
         try{const u=await checkUpdate();
           if(u.newer){setUpdate(u);setUpdateMsg('🎉 নতুন version v'+u.latest+' আছে — উপরে বাটন দেখুন')}
           else setUpdateMsg('✅ আপনার অ্যাপই সবশেষ version (v'+u.current+')');
-        }catch(e){setUpdateMsg('⚠️ '+e.message)}}}>🔍 আপডেট আছে কিনা দেখুন</button>
+        }catch(e){setUpdateMsg('⚠️ '+friendlyError(e))}}}>🔍 আপডেট আছে কিনা দেখুন</button>
       {updateMsg&&<p>{updateMsg}</p>}
       <label className="row" style={{alignItems:'center'}}>
         <input type="checkbox" checked={!!upgrade.auto} style={{width:26,height:26}}
@@ -901,8 +899,8 @@ export default function App(){
           'যেকোনো লিংক পাঠালে খুলে দেখে বলব ভেতরে কী আছে']
           .map(s=><button key={s} className="chip"
             onClick={()=>setInput(s)}>{s}</button>)}</div>}
-        {msgs.map((m,i)=><div key={i} className={'msg '+m.role}><div className="bubble">{m.content}
-          {m.file&&<div className="filecard">{m.file.summary}
+        {msgs.map((m,i)=><div key={i} className={'msg '+m.role}><div className="bubble">{m.link?cleanLinkAnswer(m.content):m.content}
+          {m.file&&<div className="filecard">{cleanTechnicalText(m.file.summary)}
             {!!m.file.frames?.length&&<div className="frames">{m.file.frames.map((f,j)=><img key={j} src={f} alt="ফ্রেম" onClick={()=>setFullImg(f)}/>)}</div>}</div>}
           {m.image&&<><img loading="lazy" className="chatimg" src={m.image} alt="ছবি" onClick={()=>setFullImg(m.image)}/>
           <button className="dlbtn" onClick={()=>saveDownload(m.image,'ai-chat-board-image.jpg')}>⬇ ছবি ডাউনলোড</button></>}
@@ -920,10 +918,10 @@ export default function App(){
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"/>:null}
             {!!m.link.frames?.length&&<div className="frames">{m.link.frames.map((f,j)=><img key={j} src={f} alt="ফ্রেম" onClick={()=>setFullImg(f)}/>)}</div>}
-            {m.link.title&&<div className="linktitle">{m.link.title}</div>}
-            {m.link.author&&<div><small>{m.link.author}</small></div>}
-            <div>{m.link.summary}</div>
-            {m.link.note_bn&&<div className="linknote">ℹ️ {m.link.note_bn}</div>}
+            {m.link.title&&<div className="linktitle">{cleanTechnicalText(m.link.title)}</div>}
+            {m.link.author&&<div><small>{cleanTechnicalText(m.link.author)}</small></div>}
+            {!m.link.title&&<div>{cleanLinkSummary(m.link)}</div>}
+            {cleanLinkNote(m.link.note_bn)&&<div className="linknote">ℹ️ {cleanLinkNote(m.link.note_bn)}</div>}
             <a className="dlbtn" href={m.link.url} target="_blank" rel="noreferrer" onClick={e=>{e.preventDefault();openExternal(m.link.url)}}>🔗 মূল লিংক খুলুন</a>
           </div>}
           {!m.link&&extractMedia(m.content).map((md,j)=>md.type==='image'
@@ -931,7 +929,7 @@ export default function App(){
             :md.type==='video'?<video key={j} preload="metadata" className="chatvid" src={md.url} controls playsInline/>
             :<YouTubeCard key={j} id={md.id} thumbnail={md.thumbnail}/>)}
           </div>
-          {m.role==='assistant'&&<div className="meta"><span>{m.expert?'👤 '+m.expert+' • ':''}🤖 {m.by}{m.ms?` • ${(m.ms/1000).toFixed(1)} সেকেন্ড`:''}</span>
+          {m.role==='assistant'&&<div className="meta"><span>{m.expert?'👤 '+m.expert+' • ':''}🤖 {cleanByLabel(m.by)}{m.ms?` • ${(m.ms/1000).toFixed(1)} সেকেন্ড`:''}</span>
           <button onClick={()=>{copyText(m.content);setCopied(i);setTimeout(()=>setCopied(''),1500)}}>{copied===i?'✅ কপি হয়েছে':'📋 কপি'}</button>
           {m.error&&m.retry&&<button onClick={()=>{setInput(m.retry)}}>🔁 আবার চেষ্টা</button>}</div>}
         </div>)}
@@ -957,7 +955,7 @@ export default function App(){
         <label className="icon attachbtn" title="ছবি/ভিডিও/ফাইল দিন">📎<input type="file" accept="image/*,video/*,.pdf,.txt,.md,.json,.csv,.zip" hidden
           onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;
             setAttach({name:f.name,size:f.size,summary:'⏳ ফাইল পড়ছি…',images:[]});
-            try{setAttach(await processFile(f))}catch(err){setAttach({name:f.name,size:f.size,summary:'⚠️ ফাইল পড়া যায়নি: '+err.message,images:[]})}}}/></label>
+            try{setAttach(await processFile(f))}catch(err){setAttach({name:f.name,size:f.size,summary:'⚠️ ফাইল পড়া যায়নি',images:[]})}}}/></label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder="প্রশ্ন বা যেকোনো লিংক লিখুন…"
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}} rows={2}/>
         <button className="send" onClick={send} disabled={busy||(!input.trim()&&!attach)}>পাঠান ➤</button>
