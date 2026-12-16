@@ -1,8 +1,8 @@
 {
-  "version": "4.4.0",
-  "versionCode": 23,
-  "apkUrl": "https://muse.ai/files/1436121959575322/1889838915350495/dphk0146dbv063f1ffee5gi9/ai-chat-board-v4.4.apk",
-  "notes_bn": "লিংকের উত্তর এখন পরিষ্কার বাংলায় — টেকনিক্যাল কোড, বারবার ব্যস্ত বার্তা আর লম্বা লিংক আর দেখাবে না। YouTube লিংকে ভিডিও বানানোর ইঙ্গিত থাকবে।",
+  "version": "4.6.0",
+  "versionCode": 25,
+  "apkUrl": "https://muse.ai/files/1436121959575322/1673138073818374/ic11spj2x73evnrkwgktjczq/ai-chat-board-v4.6.apk",
+  "notes_bn": "FRAME GYAN কৌশল শেখানো হয়েছে: লেয়ার অর্ডার, walk cycle-এর contact/down/passing/up, মুখ ঘোরানো, মাটি খোঁড়া, লাফ ও পানি ছিটা, মাছ লাফ, শ্বাসের মুভমেন্ট — এজেন্টরা প্রতি সেকেন্ডের বিটে ব্যবহার করবে। ট্রেনিং পাঠ এখন ৯৩টা।",
   "releasedAt": "2026-12-16",
   "package": "com.hafijur.aichatboard"
 }
