@@ -1,4 +1,26 @@
-// Free LLM rotation — no key needed by default. Optional keys only in localStorage.
+// Free LLM rotation — no key needed by default. Server providers (keys in Cloudflare) auto-join.
+import {SERVER_PROVIDERS} from './providers.js';
+export {SERVER_PROVIDERS};
+export const LLM_PROXY='https://ai-chat-llm.mdrabbekhan00.workers.dev';
+export const APP_KEY='bca9619605f8816bf3b38597b09a11b1762d68bc51a29f62';
+let serverCache=null,serverAt=0;
+export async function serverProviders(){
+  if(serverCache&&Date.now()-serverAt<300000)return serverCache;
+  try{
+    const r=await fetch(LLM_PROXY+'/providers',{headers:{authorization:`Bearer ${APP_KEY}`}});
+    const b=await r.json().catch(()=>({}));
+    serverCache=r.ok&&Array.isArray(b.providers)?b.providers:[];
+  }catch{serverCache=[]}
+  serverAt=Date.now(); return serverCache;
+}
+async function callServer(provider,model,messages,system){
+  const r=await fetch(LLM_PROXY+'/chat',{method:'POST',
+    headers:{authorization:`Bearer ${APP_KEY}`,'content-type':'application/json'},
+    body:JSON.stringify({provider,model,messages,system:system||BASE_SYSTEM}),signal:AbortSignal.timeout(90000)});
+  const b=await r.json().catch(()=>({}));
+  if(!r.ok)throw Object.assign(new Error(b?.error||`HTTP ${r.status}`),{status:r.status});
+  if(!b.text)throw new Error('খালি উত্তর'); return b.text;
+}
 export const FREE_MODELS = [
   { id:'kilo-lightning', label:'Nemotron Lightning (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3.5-lightning:free' },
   { id:'kilo-ember', label:'Muse Ember (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'meta/muse-ember-1.1:free' },
@@ -51,7 +73,7 @@ export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক�
 async function callOpenAI(url,model,messages,key,system){
   const SYSUSE=system||BASE_SYSTEM;
   const h={'content-type':'application/json'}; if(key)h.authorization=`Bearer ${key}`;
-  const r=await fetch(url,{method:'POST',headers:h,body:JSON.stringify({model,messages:[{role:'system',content:SYSUSE},...messages],temperature:0.6,max_tokens:2500})});
+  const r=await fetch(url,{method:'POST',headers:h,signal:AbortSignal.timeout(90000),body:JSON.stringify({model,messages:[{role:'system',content:SYSUSE},...messages],temperature:0.6,max_tokens:2500})});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error?.message||`HTTP ${r.status}`),{status:r.status});
   let t=b?.choices?.[0]?.message?.content; if(Array.isArray(t))t=t.map(x=>x.text||'').join(''); t=String(t||'').trim(); if(!t)throw new Error('খালি উত্তর'); return t;
@@ -66,10 +88,15 @@ async function callGemini(model,messages,key,system){
 // Auto rotation: try chosen model first (or all), on 429/error mark red, next automatically.
 // onSwitch(prevLabel,nextLabel): called when a provider fails and the next takes over
 // MID-TASK — caller passes full task state in messages, so work resumes from same point.
-export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,system,maxTokens}={}){
+export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,system,maxTokens,noRace=false}={}){
   const attempts=[];
   const free = choice==='auto'?FREE_MODELS:[...FREE_MODELS.filter(m=>m.id===choice),...FREE_MODELS.filter(m=>m.id!==choice)];
   for(const m of free)attempts.push({id:m.id,label:m.label,run:()=>callOpenAI(m.url,m.model,messages,null,system)});
+  // Server-key providers (user enters nothing): auto-included when secret set on server.
+  for(const p of await serverProviders())
+    for(const model of p.models)
+      attempts.push({id:`srv-${p.id}`,label:`${p.label} ${model} (সার্ভার)`,
+        run:()=>callServer(p.id,model,messages,system)});
   for(const [pid,p] of Object.entries(KEY_PROVIDERS)){
     (keys[pid]||[]).filter(Boolean).forEach((k,i)=>(p.models||[p.model]).forEach(model=>
       attempts.push({id:`${pid}-${i}`,label:`${p.label} ${model} #${i+1}`,
@@ -78,7 +105,7 @@ export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,s
   const t0=Date.now();
   // Superfast: short chat questions race top-2 free models, first answer wins.
   const lastUser=[...messages].reverse().find(m=>m.role==='user')?.content||'';
-  if(choice==='auto'&&String(lastUser).length<300&&attempts.length>1){
+  if(!noRace&&choice==='auto'&&String(lastUser).length<300&&attempts.length>1){
     const racers=attempts.slice(0,2);
     racers.forEach(a=>onStatus?.(a.id,'trying'));
     try{
