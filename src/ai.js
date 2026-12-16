@@ -1,29 +1,63 @@
 // Free LLM rotation — no key needed by default. Optional keys only in localStorage.
 export const FREE_MODELS = [
+  { id:'kilo-lightning', label:'Nemotron Lightning (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3.5-lightning:free' },
   { id:'kilo-ember', label:'Muse Ember (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'meta/muse-ember-1.1:free' },
-  { id:'kilo-nemotron', label:'Nemotron Ultra (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3-ultra-550b-a55b:free' },
+  { id:'kilo-nano', label:'Nemotron Nano Omni (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free' },
+  { id:'kilo-supervl', label:'Nemotron Super VL (ছবি) (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3.5-super-vl:free' },
+  { id:'kilo-ultra', label:'Nemotron Ultra 550B (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3-ultra-550b-a55b:free' },
   { id:'kilo-flint', label:'Flint (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'recursive/flint-v1.1:free' },
-  { id:'kilo-glm', label:'GLM (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'z-ai/glm-5.3:free' },
-  { id:'kilo-nemotron-light', label:'Nemotron Lightning (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'nvidia/nemotron-3.5-lightning:free' },
-  { id:'ovh', label:'GPT-OSS 120B (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'gpt-oss-120b' },
-  { id:'pollinations', label:'Pollinations (ফ্রি)', url:'https://text.pollinations.ai/openai', model:'openai-fast' },
+  { id:'kilo-glm', label:'GLM 5.3 (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'z-ai/glm-5.3:free' },
+  { id:'kilo-glm-latest', label:'GLM Latest (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'~z-ai/glm-latest:free' },
+  { id:'kilo-toolcall-fast', label:'Toolcall Fast (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'scaledown/toolcall-fast:free' },
+  { id:'kilo-toolcall', label:'Toolcall (Kilo ফ্রি)', url:'https://ai-gateway.kilo.ai/api/v1/chat/completions', model:'scaledown/toolcall:free' },
+  { id:'ovh-gpt-oss-120b', label:'gpt-oss-120b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'gpt-oss-120b' },
+  { id:'ovh-gpt-oss-20b', label:'gpt-oss-20b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'gpt-oss-20b' },
+  { id:'ovh-meta-llama-3_3-70b-instruct', label:'Meta-Llama-3_3-70B-Instruct (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Meta-Llama-3_3-70B-Instruct' },
+  { id:'ovh-mistral-small-3.2-24b-instruct-2506', label:'Mistral-Small-3.2-24B-Instruct-2506 (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Mistral-Small-3.2-24B-Instruct-2506' },
+  { id:'ovh-qwen3.5-9b', label:'Qwen3.5-9B (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Qwen3.5-9B' },
+  { id:'ovh-qwen3.8-27b', label:'Qwen3.8-27B (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Qwen3.8-27B' },
+  { id:'ovh-qwen3.6-27b', label:'Qwen3.6-27B (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Qwen3.6-27B' },
+  { id:'ovh-qwen3.6-35b-a3b', label:'qwen3.6-35b-a3b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'qwen3.6-35b-a3b' },
+  { id:'ovh-qwen3.5-397b-a17b', label:'Qwen3.5-397B-A17B (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Qwen3.5-397B-A17B' },
+  { id:'ovh-deepseek-v4.1-flash-1017', label:'DeepSeek-V4.1-Flash-1017 (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'DeepSeek-V4.1-Flash-1017' },
+  { id:'ovh-gemma-4-26b-a4b', label:'gemma-4-26b-a4b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'gemma-4-26b-a4b' },
+  { id:'ovh-nemotron3-omni-30b', label:'nemotron3-omni-30b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'nemotron3-omni-30b' },
+  { id:'ovh-nemotron3-nano-30b', label:'nemotron3-nano-30b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'nemotron3-nano-30b' },
+  { id:'ovh-qwen3-vl-30b-a3b', label:'qwen3-vl-30b-a3b (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'qwen3-vl-30b-a3b' },
+  { id:'ovh-qwen2.5-vl-72b-instruct', label:'Qwen2.5-VL-72B-Instruct (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'Qwen2.5-VL-72B-Instruct' },
+  { id:'ovh-laguna-xs-2.1', label:'laguna-xs-2.1 (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'laguna-xs-2.1' },
+  { id:'ovh-clef-flash', label:'clef-flash (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'clef-flash' },
+  { id:'ovh-solaria-3', label:'solaria-3 (OVH ফ্রি)', url:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model:'solaria-3' },
+  { id:'pollinations', label:'GPT-6 Luna (Pollinations ফ্রি)', url:'https://text.pollinations.ai/openai', model:'openai-fast' },
 ];
 export const KEY_PROVIDERS = {
-  groq:{label:'Groq (নিজের ফ্রি key)',url:'https://api.groq.com/openai/v1/chat/completions',model:'openai/gpt-oss-120b',keyUrl:'https://console.groq.com/keys'},
-  openrouter:{label:'OpenRouter (নিজের ফ্রি key)',url:'https://openrouter.ai/api/v1/chat/completions',model:'openrouter/free',keyUrl:'https://openrouter.ai/keys'},
-  gemini:{label:'Gemini (নিজের ফ্রি key)',model:'gemini-3.5-flash-lite',keyUrl:'https://aistudio.google.com/apikey'},
+  groq:{label:'Groq',url:'https://api.groq.com/openai/v1/chat/completions',keyUrl:'https://console.groq.com/keys',models:['openai/gpt-oss-120b','openai/gpt-oss-20b','llama-3.3-70b-versatile','llama-3.1-8b-instant','qwen/qwen3-32b','moonshotai/kimi-k2-instruct']},
+  openrouter:{label:'OpenRouter (সব :free মডেল)',url:'https://openrouter.ai/api/v1/chat/completions',keyUrl:'https://openrouter.ai/keys',models:['openrouter/free','meta/muse-ember-1.1:free','nvidia/nemotron-3.5-lightning:free','nvidia/nemotron-3-ultra-550b-a55b:free','nvidia/nemotron-3.5-super-vl:free','nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free','recursive/flint-v1.1:free','~recursive/flint-latest:free','z-ai/glm-5.3:free','~z-ai/glm-latest:free','liquid/lfm-3-1.7b:free','google/gemma-4-26b-a4b-it:free','google/gemma-4-31b-it:free','scaledown/toolcall-fast:free','scaledown/toolcall:free']},
+  gemini:{label:'Gemini',keyUrl:'https://aistudio.google.com/apikey',models:['gemini-3.5-flash-lite','gemini-3.5-flash','gemini-2.5-flash-lite']},
+  cerebras:{label:'Cerebras',url:'https://api.cerebras.ai/v1/chat/completions',keyUrl:'https://cloud.cerebras.ai',models:['gpt-oss-120b','llama-3.3-70b','qwen-3-32b','llama3.1-8b']},
+  sambanova:{label:'SambaNova',url:'https://api.sambanova.ai/v1/chat/completions',keyUrl:'https://cloud.sambanova.ai',models:['Meta-Llama-3.3-70B-Instruct','DeepSeek-V3-0324','Qwen3-32B','gpt-oss-120b']},
+  mistral:{label:'Mistral',url:'https://api.mistral.ai/v1/chat/completions',keyUrl:'https://console.mistral.ai/api-keys',models:['mistral-small-latest','mistral-medium-latest','codestral-latest','ministral-8b-latest']},
+  cohere:{label:'Cohere',url:'https://api.cohere.com/compatibility/v1/chat/completions',keyUrl:'https://dashboard.cohere.com/api-keys',models:['command-a-03-2025','command-r-plus-08-2024','command-r-08-2024']},
+  together:{label:'Together',url:'https://api.together.xyz/v1/chat/completions',keyUrl:'https://api.together.ai/settings/api-keys',models:['meta-llama/Llama-3.3-70B-Instruct-Turbo-Free','deepseek-ai/DeepSeek-R1-Distill-Llama-70B-free']},
+  deepinfra:{label:'DeepInfra',url:'https://api.deepinfra.com/v1/openai/chat/completions',keyUrl:'https://deepinfra.com/dash/api_keys',models:['meta-llama/Meta-Llama-3.1-70B-Instruct','deepseek-ai/DeepSeek-V3','Qwen/Qwen3-32B']},
+  huggingface:{label:'Hugging Face',url:'https://router.huggingface.co/v1/chat/completions',keyUrl:'https://huggingface.co/settings/tokens',models:['meta-llama/Llama-3.3-70B-Instruct','Qwen/Qwen3-32B','deepseek-ai/DeepSeek-V3']},
+  github:{label:'GitHub Models',url:'https://models.github.ai/inference/chat/completions',keyUrl:'https://github.com/settings/tokens',models:['openai/gpt-4o-mini','meta/llama-3.3-70b-instruct','deepseek/deepseek-r1']},
+  cloudflare:{label:'Cloudflare Workers AI (account id সহ key)',url:'https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1/chat/completions',keyUrl:'https://dash.cloudflare.com/profile/api-tokens',models:['@cf/meta/llama-3.3-70b-instruct-fp8-fast','@cf/qwen/qwen3-30b-a3b-fp8']},
+  nvidia:{label:'NVIDIA NIM',url:'https://integrate.api.nvidia.com/v1/chat/completions',keyUrl:'https://build.nvidia.com',models:['meta/llama-3.3-70b-instruct','deepseek-ai/deepseek-r1','qwen/qwen3-235b-a22b']},
+  ai21:{label:'AI21',url:'https://api.ai21.com/studio/v1/chat/completions',keyUrl:'https://studio.ai21.com/account/api-key',models:['jamba-large','jamba-mini']},
+  hyperbolic:{label:'Hyperbolic',url:'https://api.hyperbolic.xyz/v1/chat/completions',keyUrl:'https://app.hyperbolic.xyz/settings',models:['meta-llama/Meta-Llama-3.1-405B-Instruct','deepseek-ai/DeepSeek-V3','Qwen/Qwen3-235B-A22B']},
 };
-const SYS='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারীর ভাষায় (বাংলা হলে বাংলায়) সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।';
+export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারীর ভাষায় (বাংলা হলে বাংলায়) সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।';
 async function callOpenAI(url,model,messages,key,system){
-  const SYSUSE=system||SYS;
+  const SYSUSE=system||BASE_SYSTEM;
   const h={'content-type':'application/json'}; if(key)h.authorization=`Bearer ${key}`;
   const r=await fetch(url,{method:'POST',headers:h,body:JSON.stringify({model,messages:[{role:'system',content:SYSUSE},...messages],temperature:0.6,max_tokens:2500})});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error?.message||`HTTP ${r.status}`),{status:r.status});
-  const t=b?.choices?.[0]?.message?.content?.trim(); if(!t)throw new Error('খালি উত্তর'); return t;
+  let t=b?.choices?.[0]?.message?.content; if(Array.isArray(t))t=t.map(x=>x.text||'').join(''); t=String(t||'').trim(); if(!t)throw new Error('খালি উত্তর'); return t;
 }
 async function callGemini(model,messages,key,system){
-  const prompt=(system||SYS)+'\n\n'+messages.map(m=>(m.role==='user'?'ব্যবহারকারী: ':'AI: ')+m.content).join('\n');
+  const prompt=(system||BASE_SYSTEM)+'\n\n'+messages.map(m=>(m.role==='user'?'ব্যবহারকারী: ':'AI: ')+m.content).join('\n');
   const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.6,maxOutputTokens:2500}})});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error?.message||`HTTP ${r.status}`),{status:r.status});
@@ -37,14 +71,28 @@ export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,s
   const free = choice==='auto'?FREE_MODELS:[...FREE_MODELS.filter(m=>m.id===choice),...FREE_MODELS.filter(m=>m.id!==choice)];
   for(const m of free)attempts.push({id:m.id,label:m.label,run:()=>callOpenAI(m.url,m.model,messages,null,system)});
   for(const [pid,p] of Object.entries(KEY_PROVIDERS)){
-    (keys[pid]||[]).filter(Boolean).forEach((k,i)=>attempts.push({id:`${pid}-${i}`,label:`${p.label} #${i+1}`,run:()=>pid==='gemini'?callGemini(p.model,messages,k,system):callOpenAI(p.url,p.model,messages,k,system)}));
+    (keys[pid]||[]).filter(Boolean).forEach((k,i)=>(p.models||[p.model]).forEach(model=>
+      attempts.push({id:`${pid}-${i}`,label:`${p.label} ${model} #${i+1}`,
+        run:()=>pid==='gemini'?callGemini(model,messages,k,system):callOpenAI(p.url,model,messages,k,system)})));
+  }
+  const t0=Date.now();
+  // Superfast: short chat questions race top-2 free models, first answer wins.
+  const lastUser=[...messages].reverse().find(m=>m.role==='user')?.content||'';
+  if(choice==='auto'&&String(lastUser).length<300&&attempts.length>1){
+    const racers=attempts.slice(0,2);
+    racers.forEach(a=>onStatus?.(a.id,'trying'));
+    try{
+      const win=await Promise.any(racers.map(async a=>({text:await a.run(),by:a.label,id:a.id})));
+      onStatus?.(win.id,'healthy');
+      return {...win,ms:Date.now()-t0,raced:true};
+    }catch{/* both failed: fall through to full rotation */}
   }
   let last=null, prevFailed=null;
   for(const a of attempts){
     try{
       if(prevFailed)onSwitch?.(prevFailed,a.label);
       onStatus?.(a.id,'trying'); const text=await a.run(); onStatus?.(a.id,'healthy');
-      return {text,by:a.label,switchedFrom:prevFailed};
+      return {text,by:a.label,switchedFrom:prevFailed,ms:Date.now()-t0};
     }catch(e){ last=e; prevFailed=a.label; onStatus?.(a.id,e.status===429||e.status===402?'limited':'error'); }
   }
   throw Object.assign(new Error('সব ফ্রি AI এখন ব্যস্ত/লিমিটে। ('+(last?.message||'')+')'),{allBusy:true});
@@ -54,3 +102,12 @@ export async function ask(messages,opts={}){
   catch(e){ throw new Error(e.message+' ১ মিনিট অপেক্ষা করে আবার পাঠান।'); }
 }
 export const maskKey=k=>k.length>8?`${k.slice(0,4)}…${k.slice(-4)}`:'••••';
+// Vision: Muse Ember accepts images (verified). Falls back with honest error.
+export async function askVision(images,prompt){
+  const content=[{type:'text',text:prompt},...images.slice(0,5).map(u=>({type:'image_url',image_url:{url:u}}))];
+  const t0=Date.now();
+  const text=await callOpenAI('https://ai-gateway.kilo.ai/api/v1/chat/completions',
+    'meta/muse-ember-1.1:free',[{role:'user',content}],null,
+    'তুমি ছবি/ভিডিওর ফ্রেম দেখে বাংলায় সহজ করে বর্ণনা ও উত্তর দাও। যা দেখছ শুধু তাই বলো, আন্দাজ করো না।');
+  return {text,by:'Muse Ember (ছবি দেখে)',ms:Date.now()-t0};
+}

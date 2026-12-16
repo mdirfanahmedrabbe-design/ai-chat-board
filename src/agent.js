@@ -41,9 +41,9 @@ function statePrompt(state){
 বদলানো ফাইল: ${state.filesChanged.join(', ')||'নেই'}
 শেষ ফলাফল: ${String(state.lastResult||'').slice(0,4000)}`;
 }
-function systemPrompt(rules){
+function systemPrompt(rules,memoryText=''){
   return `তুমি AI Chat Board-এর কাজের এজেন্ট। ব্যবহারকারীর GitHub প্রজেক্টে তার কথা ও নিয়ম অনুযায়ী কাজ করো।
-ব্যবহারকারীর নিয়ম (অবশ্যই মানবে):\n${rules}
+ব্যবহারকারীর নিয়ম (অবশ্যই মানবে):\n${rules}${memoryText}
 প্রতিটি উত্তরে শুধু একটা JSON দেবে, অন্য কিছু নয়:
 {"tool":"<tool>","args":{...},"thought_bn":"বাংলায় ছোট করে কী করছ"}
 Tools:
@@ -53,16 +53,24 @@ Tools:
 - create_or_update_file {repo,path,content,message} — ফাইল তৈরি/বদল + commit (পুরো নতুন content দেবে)
 - create_repo {name,description,private} — নতুন repo
 - list_commits {repo} — শেষ commit গুলো
-- done {summary_bn} — কাজ শেষ হলে বাংলায় সারসংক্ষেপ
+- add_apk_workflow {repo} — repo-তে APK বিল্ড workflow যোগ (GitHub Actions)
+- generate_image {prompt} — ছবি বানাও (অ্যাপের ডিজাইন/মকআপ/ক্যারেক্টার), চ্যাটে দেখা যাবে
+- show_video {url,title} — ভিডিও চ্যাটে দেখাও (mp4/webm/YouTube)
+- trigger_build {repo,app_name,package_name,version_name} — APK বিল্ড শুরু
+- check_build {repo,run_id?} — বিল্ড অবস্থা
+- wait_build {repo,run_id?} — বিল্ড শেষ পর্যন্ত অপেক্ষা (কয়েক মিনিট)
+- get_artifact_link {repo,run_id?} — তৈরি APK নামানোর নির্দেশ/লিংক
+- done {summary_bn} — কাজ শেষ হলে বাংলায় সারসংক্ষেপ, APK লিংক থাকলে অবশ্যই দেবে
+নতুন অ্যাপ বানানোর ধারা: create_repo → package.json, index.html, src/main.jsx, src/App.jsx, src/style.css, vite.config.js লেখো (ছোট, সম্পূর্ণ, চলবে এমন কোড; vite base './') → add_apk_workflow → trigger_build → wait_build → সফল হলে get_artifact_link → done-এ ডাউনলোড নির্দেশ দাও। বিল্ড ব্যর্থ হলে log-এর কারণ আন্দাজে ঠিক করে আবার trigger করো।
 নিয়ম: আগে পড়ে বুঝে তারপর লেখো। delete করা যাবে না। এক ধাপে একটাই tool। কাজ শেষ না হলে done দেবে না।`;
 }
 
 // onLog({kind:'step'|'switch'|'wait'|'done'|'error', text, ...})
-export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={},choice='auto',onLog,onStatus,shouldStop}){
+export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={},choice='auto',onLog,onStatus,shouldStop,memoryText=''}){
   const state={goal,repo,steps:[],filesRead:[],filesChanged:[],lastResult:''};
-  const sys=systemPrompt(rules);
+  const sys=systemPrompt(rules,memoryText);
   let parseFails=0;
-  for(let step=1;step<=20;step++){
+  for(let step=1;step<=30;step++){
     if(shouldStop?.()){onLog?.({kind:'error',text:'⏹ আপনি কাজ থামিয়েছেন।'});return state;}
     // --- get next action, rotating providers; if ALL busy, backoff and retry ---
     let reply=null;
@@ -97,6 +105,10 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
       const result=await execTool(action.tool,action.args,token);
       const summary=JSON.stringify(result).slice(0,500);
       if(action.tool==='read_file')state.filesRead.push(action.args.path);
+      if(['add_apk_workflow','trigger_build','check_build','wait_build','get_artifact_link'].includes(action.tool))
+        onLog?.({kind:'build',text:'📦 '+(result.note_bn||result.download_bn||action.tool),url:result.run_url||result.url||result.runs_url});
+      if(result.image_url)onLog?.({kind:'image',text:'🖼 '+result.prompt,image:result.image_url});
+      if(result.video_url)onLog?.({kind:'video',text:'🎬 '+(result.title||result.video_url),video:result.video_url});
       if(action.tool==='create_or_update_file'){
         state.filesChanged.push(action.args.path);
         onLog?.({kind:'commit',text:`📝 ${action.args.path} ${result.created?'তৈরি':'আপডেট'} — commit ${result.commit||''}`,url:result.commit_url});
@@ -107,10 +119,10 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
       state.steps.push({tool:action.tool,thought_bn:action.thought_bn,resultSummary:'ভুল: '+e.message});
       state.lastResult='Tool ভুল: '+e.message+'। অন্য উপায়ে চেষ্টা করো বা done দিয়ে জানাও।';
       onLog?.({kind:'error',text:'⚠️ '+e.message});
-      if(/token লাগবে/.test(e.message)){onLog?.({kind:'error',text:'🔑 GitHub token ছাড়া লেখা যাবে না — সেটিংসে token বসিয়ে আবার কাজ দিন। পড়ার কাজ token ছাড়াই হয়।'});return state;}
+      if(/token লাগবে|workflow.*permission/.test(e.message)){onLog?.({kind:'error',text:'🔑 সার্ভারে GitHub token বসানো হয়নি — Muse-কে জানান, সার্ভারে বসিয়ে দেবে।'});return state;}
     }
   }
-  onLog?.({kind:'error',text:'⚠️ ২০ ধাপ শেষ, কাজ পুরো হয়নি। আবার কাজ দিলে সেখান থেকে এগোবে।'});
+  onLog?.({kind:'error',text:'⚠️ ৩০ ধাপ শেষ, কাজ পুরো হয়নি। আবার কাজ দিলে সেখান থেকে এগোবে।'});
   return state;
 }
 export {TOOL_NAMES};
