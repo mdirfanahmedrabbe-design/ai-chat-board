@@ -1,8 +1,8 @@
 {
-  "version": "4.3.0",
-  "versionCode": 22,
-  "apkUrl": "https://muse.ai/files/1436121959575322/1504707771806956/3luut0tf9tjwmxnlek93u0pw/ai-chat-board-v4.3.apk",
-  "notes_bn": "সব AI ব্যস্ত থাকলে অ্যাপ নিজে নিজে ৫ মিনিট পর্যন্ত অপেক্ষা করে আবার চেষ্টা করে — আবার পাঠাতে বলবে না। সার্ভারের দ্রুত মডেল সবার আগে, নতুন ফ্রি মডেল যোগ।",
+  "version": "4.4.0",
+  "versionCode": 23,
+  "apkUrl": "https://muse.ai/files/1436121959575322/1889838915350495/dphk0146dbv063f1ffee5gi9/ai-chat-board-v4.4.apk",
+  "notes_bn": "লিংকের উত্তর এখন পরিষ্কার বাংলায় — টেকনিক্যাল কোড, বারবার ব্যস্ত বার্তা আর লম্বা লিংক আর দেখাবে না। YouTube লিংকে ভিডিও বানানোর ইঙ্গিত থাকবে।",
   "releasedAt": "2026-12-16",
   "package": "com.hafijur.aichatboard"
 }
