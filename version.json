@@ -1,8 +1,8 @@
 {
-  "version": "4.7.0",
-  "versionCode": 26,
-  "apkUrl": "https://muse.ai/files/1436121959575322/1516722647098986/76lb5skqyhmgoojxi1sk0ber/ai-chat-board-v4.7.apk",
-  "notes_bn": "ক্যারেক্টার প্রিভিউর সাদা বাক্স সমস্যা ঠিক: ব্যাকগ্রাউন্ড flood-fill করে সরানো, alpha-mask অংশ, যাচাই ব্যর্থ হলে পুরো ছবির হালকা নড়াচড়া — সাদা আয়তক্ষেত্র আর নয়। পুরনো সেভ করা ক্যারেক্টার নিজে আবার প্রসেস হবে।",
+  "version": "4.8.0",
+  "versionCode": 27,
+  "apkUrl": "https://muse.ai/files/1436121959575322/2598448450676579/pui58y0gtqa5whqdjxa85gtc/ai-chat-board-v4.8.apk",
+  "notes_bn": "নিজের rigging ক্যারেক্টার আপলোড: PNG/JPG, পার্টসের ZIP, layered PSD, GLB, Spine, DragonBones — লাইব্রেরিতে সেভ (ফোন+ক্লাউড), জয়েন্ট টেনে ঠিক করা যায়, ভিডিওতে আপলোড করা ক্যারেক্টারই আগে ব্যবহার হবে। এজেন্টের ক্যারেক্টার বানানো ঐচ্ছিক।",
   "releasedAt": "2026-12-16",
   "package": "com.hafijur.aichatboard"
 }
