@@ -9,7 +9,8 @@
 //   device speechSynthesis fallback), many style presets.
 import {imageUrl} from './media.js';
 import {autoRig,makeCharacter,saveCharacter,findCharacter,touchCharacter,
-  analyzeImageElement,drawRiggedCharacter,prepareRigImage} from './rig.js';
+  analyzeImageElement,drawRiggedCharacter,prepareRigImage,
+  processedCharacterDataUrl,reprocessCharacter} from './rig.js';
 export {autoRig,makeCharacter,saveCharacter,findCharacter,loadLibrary,
   drawRiggedCharacter,poseFor,drawActionEffects,RIG_REPORT_BN} from './rig.js';
 import {correctBengali,correctTitle} from './spell.js';
@@ -55,7 +56,7 @@ export const VILLAGE_STYLE={
   backgrounds_bn:'বাংলা গ্রাম: টিনের চালের বাড়ি ও উঠান, পুকুর ঘাট, ধানক্ষেত/মাঠ, রান্নাঘর/চুলা, বাজার/দোকান, নদী/খাল, বাঁশঝাড়/আমগাছ, মসজিদের পথ। উজ্জ্বল দিনের আলো, সবুজ প্রকৃতি, সহজ 2D কার্টুন ব্যাকগ্রাউন্ড, ক্যারেক্টার স্পষ্ট দেখা যাবে।',
   voice_bn:'উষ্ণ মিষ্টি মেয়ের বাংলা গল্প-বলার ভয়েসওভার (মায়ের মতো, রোবট/পুরুষ নয়) + চরিত্র অনুযায়ী সংলাপ ভয়েস: বউ/মা মিষ্টি মেয়ে, স্বামী/বাবা ছেলে, দাদু বুড়ো, বাচ্চা বাচ্চার ভয়েস। ভিডিওতে কোনো ক্যাপশন নয়, স্পষ্ট করে চাইলেই কেবল।',
   art_en:'original 2D Bengali village cartoon story style, flat colourful animation, simple clean outlines, warm daylight, rural Bangladesh family tale, changed original characters, not copied from any channel',
-  character_en:'original 2D cartoon Bengali village character, Muslim, women wearing hijab with face and hands visible, no flower on head, men wearing panjabi and topi cap, modest colourful village clothes, full body, plain white background',
+  character_en:'original 2D cartoon Bengali village character, Muslim, women wearing hijab with face and hands visible, no flower on head, men wearing panjabi and topi cap, modest colourful village clothes, full body, plain solid magenta background',
   background_en:'richly detailed original 2D Bengali village cartoon background like popular Bangla cartoon story videos, lush banana palm and bamboo trees, tin-roof mud houses, swept courtyard, pond with reflections, green paddy fields, dirt path, fences, flowers, foreground leaves for depth, warm golden daylight, vibrant colours, clean outlines, no people, no text, no watermark',
   locations:[
     {id:'bari',name_bn:'গ্রামের বাড়ি ও উঠান',en:'Bengali village tin-roof house with courtyard, tube well, mango tree, chickens'},
@@ -773,7 +774,7 @@ export function characterDesignPrompt(name,referenceStyle=null){
   return `full body 2D cartoon character design sheet, ${who}, named ${name}, `+
     `standing pose facing camera, arms slightly away from body, big expressive eyes, `+
     ref+', '+
-    `flat colourful Bengali cartoon story style, clean outlines, plain solid white background, `+
+    `flat colourful Bengali cartoon story style, clean outlines, plain solid magenta chroma background (#ff00ff), no magenta or pink clothing, `+
     `single character only, no text, no watermark, no other people`;
 }
 export async function designCharacter(name,{timeoutMs=25000,onProgress,referenceStyle=null}={}){
@@ -784,8 +785,8 @@ export async function designCharacter(name,{timeoutMs=25000,onProgress,reference
     findCharacter(name);
   if(savedChar?.img){
     const img=await loadImg(savedChar.img,10000);
-    if(img){img._rig=savedChar.rig||autoRig({name});
-      img._character=savedChar;prepareRigImage(img);
+    if(img){img._rig=reprocessCharacter(savedChar).rig||autoRig({name});
+      img._character=savedChar;prepareRigImage(img,img._rig);
       touchCharacter(savedChar.id);
       charCache.set(key,img);
       onProgress?.('🎭 লাইব্রেরির সেভ করা ক্যারেক্টার "'+savedChar.name+
@@ -808,11 +809,13 @@ export async function designCharacter(name,{timeoutMs=25000,onProgress,reference
     if(img){
       // auto-rig from the image + save permanently to the library
       img._rig=autoRig({name,analysis:analyzeImageElement(img)});
-      const rec=saveCharacter(makeCharacter({name,img:url,
+      prepareRigImage(img,img._rig);
+      const rec=saveCharacter(makeCharacter({name,
+        img:processedCharacterDataUrl(img,img._rig)||url,
         style:referenceStyle?.signature||'village-default',
         clothing:characterDesignPrompt(String(name||'রফিক'),referenceStyle),
         source:'agent-ai',rig:img._rig}));
-      img._character=rec;prepareRigImage(img);
+      img._character=rec;prepareRigImage(img,img._rig);
       onProgress?.('🎭 "'+String(name||'রফিক')+'" ক্যারেক্টার তৈরি, অটো-রিগ হয়ে লাইব্রেরিতে সেভ হয়েছে');
       charCache.set(key,img);
       try{const saved=JSON.parse(localStorage.getItem('acb.characters.v2')||'{}');

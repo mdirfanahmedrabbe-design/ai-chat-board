@@ -95,7 +95,7 @@ export function partsFromJoints(j){
 export function autoRig({name='',kind,analysis=null}={}){
   const k=kind||kindOf(name);
   const joints=jointsFromAnalysis(analysis,k);
-  return {version:1,kind:k,joints,parts:partsFromJoints(joints),
+  return {version:2,kind:k,joints,parts:partsFromJoints(joints),
     mouth:joints.mouth,eyeL:joints.eyeL,eyeR:joints.eyeR,
     method:analysis?'image-analysis+proportions':'proportions'};
 }
@@ -116,9 +116,20 @@ const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{retur
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 export function loadDeleted(){const v=read(LIB_DELETED_KEY,[]);
   return Array.isArray(v)?v:[]}
+export function reprocessCharacter(c){
+  if(!c||c.rig?.version>=2)return c;
+  const joints=c.rig?.joints||estimateJoints(c.kind||kindOf(c.name));
+  return {...c,rig:{...(c.rig||{}),version:2,kind:c.rig?.kind||c.kind||kindOf(c.name),
+    joints,parts:partsFromJoints(joints),mouth:joints.mouth,
+    eyeL:joints.eyeL,eyeR:joints.eyeR,method:'reprocessed-v2-alpha-mask'},
+    reprocessedAt:new Date().toISOString()};
+}
 export function loadLibrary(){
   const v=read(LIB_KEY,[]); const del=new Set(loadDeleted());
-  return (Array.isArray(v)?v:[]).filter(c=>c&&c.id&&c.img&&!del.has(c.id));
+  const list=(Array.isArray(v)?v:[]).filter(c=>c&&c.id&&c.img&&!del.has(c.id));
+  const fixed=list.map(reprocessCharacter); // v4.7: old white-box rigs auto-fixed
+  if(fixed.some((c,i)=>c!==list[i]))write(LIB_KEY,fixed.slice(0,60));
+  return fixed;
 }
 export function saveLibrary(list){return write(LIB_KEY,(list||[]).slice(0,60))}
 // Save (or update same id/name+style) — agents call this automatically.
@@ -248,7 +259,7 @@ export function poseFor(action='talk',t=0,{talking=false,beat=null}={}){
     const d=(t*0.9)%1; pose.digCycle=d;
     const thrust=Math.sin(d*Math.PI*2);
     pose.torsoLean=0.42+thrust*0.22; pose.crouch=0.16+Math.max(0,thrust)*0.10;
-    pose.armL=-0.85+thrust*0.55; pose.armR=-0.95+thrust*0.55;
+    pose.armL=-0.85+thrust*0.55; pose.armR=0.95-thrust*0.55;
     pose.legL=0.22; pose.legR=-0.18; pose.headTilt=0.28+thrust*0.10;
     pose.bob=Math.max(0,-thrust)*0.012;
   }
@@ -256,13 +267,13 @@ export function poseFor(action='talk',t=0,{talking=false,beat=null}={}){
     const d=(t*0.55)%1, air=clamp((d-0.22)/0.5,0,1);
     pose.jumpY=Math.sin(air*Math.PI)*0.30;
     pose.crouch=d<0.22?0.26*(d/0.22):d>0.72&&d<0.86?0.20:0.04;
-    pose.armL=pose.jumpY>0.05?2.3:-0.2; pose.armR=pose.jumpY>0.05?2.5:0.2;
+    pose.armL=pose.jumpY>0.05?2.3:0.2; pose.armR=pose.jumpY>0.05?-2.5:-0.2;
     pose.legL=pose.jumpY>0.05?0.45:0.08; pose.legR=pose.jumpY>0.05?-0.35:-0.08;
     pose.splash=(d>0.72&&d<0.97)?1-(d-0.72)/0.25:0; // water burst on landing
     pose.fish=act==='fishjump';
   }
-  if(act==='wave')pose.armR=2.55+Math.sin(t*9)*0.45;
-  if(act==='eat')pose.armR=2.0+Math.sin(t*3.2)*0.35;
+  if(act==='wave')pose.armR=-2.55+Math.sin(t*9)*0.45;
+  if(act==='eat')pose.armR=-2.0+Math.sin(t*3.2)*0.35;
   if(act==='sit'){pose.legL=1.15;pose.legR=0.95}
   if(talking&&act==='talk'){
     pose.armR=-0.55+Math.sin(t*6)*0.32;
@@ -272,29 +283,247 @@ export function poseFor(action='talk',t=0,{talking=false,beat=null}={}){
     pose.armL-=(beat.armBoost||0)*0.2}
   return pose;
 }
-// White-background character image -> transparent canvas (chroma key),
-// cached on the image element. Browser only.
-export function prepareRigImage(img){
+// ---- v4.7 background removal: edge flood-fill, never white boxes ----
+// Old bug: only pure white (>238) was keyed, so cream/grey AI backgrounds
+// stayed opaque inside rotating part rectangles = white boxes. Now the
+// background colour is sampled from the image border and flood-filled
+// from the edges (handles white/cream/grey gradients, JPEG noise and
+// solid chroma magenta/green), edges are feathered + despilled, alpha
+// coverage is validated, parts are alpha-masked silhouettes (not
+// rectangles), and if removal fails the WHOLE image animates gently —
+// rectangular parts are never shown.
+const median=a=>{const b=[...a].sort((x,y)=>x-y);return b.length?b[b.length>>1]:0};
+export function sampleBorderColor(data,w,h){
+  const R=[],G=[],B=[];
+  const push=(x,y)=>{const i=(y*w+x)*4;if(data[i+3]>24){R.push(data[i]);G.push(data[i+1]);B.push(data[i+2])}};
+  for(let x=0;x<w;x+=Math.max(1,w>>6)){push(x,0);push(x,h-1)}
+  for(let y=0;y<h;y+=Math.max(1,h>>6)){push(0,y);push(w-1,y)}
+  return R.length?{r:median(R),g:median(G),b:median(B)}:{r:255,g:255,b:255};
+}
+const colorDist=(r,g,b,c)=>Math.sqrt((r-c.r)**2+(g-c.g)**2+(b-c.b)**2);
+export function isBackgroundPixel(r,g,b,bg){
+  const mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=mx-mn;
+  const d=colorDist(r,g,b,bg);
+  const bgMx=Math.max(bg.r,bg.g,bg.b),bgSat=bgMx-Math.min(bg.r,bg.g,bg.b);
+  if(bgSat>70)return d<105;                       // chroma magenta/green
+  if(bgMx>185&&bgSat<42)                          // white/cream/light grey
+    return d<88&&(mx>178&&sat<52||d<42);
+  return d<52;                                    // any solid border colour
+}
+export function validateAlpha(data,w,h){
+  let transparent=0,fg=0,white=0,borderT=0,borderN=0,cornerW=0,cornerN=0;
+  const cw=Math.max(2,Math.round(w*0.14)),ch=Math.max(2,Math.round(h*0.14));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4,a=data[i+3];
+    const isWhite=a>160&&data[i]>238&&data[i+1]>238&&data[i+2]>238;
+    if(a<24)transparent++;else fg++;
+    if(isWhite)white++;
+    if(x===0||y===0||x===w-1||y===h-1){borderN++;if(a<24)borderT++}
+    if((x<cw||x>=w-cw)&&(y<ch||y>=h-ch)){cornerN++;if(isWhite)cornerW++}
+  }
+  const n=w*h,stats={transparentRatio:transparent/n,foregroundRatio:fg/n,
+    opaqueWhiteRatio:white/n,borderTransparentRatio:borderN?borderT/borderN:0,
+    cornerWhiteRatio:cornerN?cornerW/cornerN:0};
+  stats.ok=stats.borderTransparentRatio>0.92&&stats.foregroundRatio>0.04&&
+    stats.foregroundRatio<0.90&&stats.cornerWhiteRatio<0.02;
+  return stats;
+}
+// QA: white-rectangle artifact detector for a rendered/prepared frame.
+export function detectWhiteRectangles(data,w,h){
+  const s=validateAlpha(data,w,h);
+  return {...s,rectangular:s.cornerWhiteRatio>0.05||
+    (s.borderTransparentRatio<0.5&&s.opaqueWhiteRatio>0.25)};
+}
+export function removeBackgroundPixels(input,w,h){
+  const data=new Uint8ClampedArray(input);
+  const bg=sampleBorderColor(data,w,h);
+  const before=validateAlpha(data,w,h);
+  if(before.borderTransparentRatio>0.92&&before.foregroundRatio<0.9)
+    return {data,bg,removedRatio:before.transparentRatio,stats:before,ok:before.ok};
+  const removed=new Uint8Array(w*h),stack=[];
+  const tryPush=(x,y,pr,pg,pb)=>{
+    if(x<0||y<0||x>=w||y>=h)return;
+    const p=y*w+x;if(removed[p])return;
+    const i=p*4;if(data[i+3]<24){removed[p]=1;stack.push(p);return}
+    const r=data[i],g=data[i+1],b=data[i+2];
+    // bg-like, or a smooth gradient step from an already-removed pixel
+    const local=pr==null?0:Math.abs(r-pr)+Math.abs(g-pg)+Math.abs(b-pb);
+    if(isBackgroundPixel(r,g,b,bg)||(local<26&&colorDist(r,g,b,bg)<120)){
+      removed[p]=1;stack.push(p);
+    }
+  };
+  for(let x=0;x<w;x++){tryPush(x,0);tryPush(x,h-1)}
+  for(let y=0;y<h;y++){tryPush(0,y);tryPush(w-1,y)}
+  while(stack.length){
+    const p=stack.pop(),x=p%w,y=(p/w)|0,i=p*4;
+    tryPush(x+1,y,data[i],data[i+1],data[i+2]);
+    tryPush(x-1,y,data[i],data[i+1],data[i+2]);
+    tryPush(x,y+1,data[i],data[i+1],data[i+2]);
+    tryPush(x,y-1,data[i],data[i+1],data[i+2]);
+  }
+  // Enclosed background pockets (between hand/sleeve, arm/torso, legs)
+  // never touch the border, so flood-fill misses them — they were the
+  // last white specks. Remove small bg-coloured components; large
+  // white clothing components are preserved.
+  {
+    const seen=new Uint8Array(w*h),maxPocket=Math.max(240,w*h*0.025);
+    for(let start=0;start<w*h;start++){
+      if(removed[start]||seen[start])continue;
+      const si=start*4;
+      if(data[si+3]<24||!isBackgroundPixel(data[si],data[si+1],data[si+2],bg))continue;
+      const comp=[],stack2=[start];seen[start]=1;
+      while(stack2.length){const q=stack2.pop();comp.push(q);
+        const qx=q%w,qy=(q/w)|0;
+        for(const nb of [q-1,q+1,q-w,q+w]){
+          if(nb<0||nb>=w*h||seen[nb]||removed[nb])continue;
+          if(Math.abs((nb%w)-qx)>1)continue;
+          const ni=nb*4;
+          if(data[ni+3]>=24&&isBackgroundPixel(data[ni],data[ni+1],data[ni+2],bg)){
+            seen[nb]=1;stack2.push(nb)}
+        }
+        if(comp.length>maxPocket)break;
+      }
+      if(comp.length<=maxPocket)for(const q of comp)removed[q]=1;
+    }
+  }
+  let removedCount=0;
+  for(let p=0;p<w*h;p++)if(removed[p]){data[p*4+3]=0;removedCount++}
+  // feather + despill the silhouette edge (pixels touching removed bg)
+  const bgMx=Math.max(bg.r,bg.g,bg.b),bgSat=bgMx-Math.min(bg.r,bg.g,bg.b);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const p=y*w+x;if(removed[p])continue;
+    const near=(x>0&&removed[p-1])||(x<w-1&&removed[p+1])||
+      (y>0&&removed[p-w])||(y<h-1&&removed[p+w]);
+    if(!near)continue;
+    const i=p*4,d=colorDist(data[i],data[i+1],data[i+2],bg);
+    if(d<70)data[i+3]=Math.round(data[i+3]*clamp((d-18)/52,0.08,1));
+    if(bgSat>70){ // pull chroma fringe toward neutral
+      const avg=(data[i]+data[i+1]+data[i+2])/3;
+      for(let k=0;k<3;k++)if(Math.abs(data[i+k]-avg)>40)
+        data[i+k]=Math.round(data[i+k]*0.55+avg*0.45);
+    }
+  }
+  const stats=validateAlpha(data,w,h);
+  return {data,bg,removedRatio:removedCount/(w*h),stats,ok:stats.ok};
+}
+// Alpha-masked part silhouettes: every foreground pixel is assigned to
+// head/torso/arm/leg zones (with joint overlap), so a rotating part can
+// only ever show character pixels — never a rectangle of background.
+const segDist=(x,y,a,b)=>{
+  const vx=b.x-a.x,vy=b.y-a.y,L=vx*vx+vy*vy||1e-9;
+  const t=clamp(((x-a.x)*vx+(y-a.y)*vy)/L,0,1);
+  return Math.hypot(x-(a.x+vx*t),y-(a.y+vy*t));
+};
+export function partForPoint(x,y,j){
+  const cx=j.hipCenter.x,chin=j.chin.y,hip=j.hipCenter.y;
+  if(y<=chin+0.035)return 'head';
+  const armL=segDist(x,y,j.shoulderL,j.wristL),armR=segDist(x,y,j.shoulderR,j.wristR);
+  if(y>j.shoulderL.y-0.03&&y<j.wristL.y+0.07&&Math.abs(x-cx)>0.145){
+    if(x<cx&&armL<0.105)return 'armL';
+    if(x>=cx&&armR<0.105)return 'armR';
+  }
+  if(y>=hip-0.015)return x<cx?'legL':'legR';
+  return 'torso';
+}
+export function maskPartPixels(data,w,h,rig){
+  const j=rig?.joints||estimateJoints(rig?.kind);
+  const ids=['legL','legR','armL','torso','armR','head'];
+  const parts={};for(const id of ids)parts[id]=new Uint8ClampedArray(data.length);
+  const put=(id,i)=>{parts[id][i]=data[i];parts[id][i+1]=data[i+1];
+    parts[id][i+2]=data[i+2];parts[id][i+3]=data[i+3]};
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4;if(data[i+3]<8)continue;
+    const u=x/w,v=y/h,id=partForPoint(u,v,j);put(id,i);
+    // joint overlap so rotations never open a gap
+    if(Math.abs(v-j.chin.y)<0.028)put(id==='head'?'torso':'head',i);
+    if(Math.abs(v-j.hipCenter.y)<0.028&&id!=='armL'&&id!=='armR')
+      put(id==='torso'?(u<j.hipCenter.x?'legL':'legR'):'torso',i);
+    if((id==='armL'||id==='armR')&&v<j.shoulderL.y+0.05)put('torso',i);
+  }
+  // Hidden-area fill (Kavya auto-cut / GameShipKit cut-into-parts):
+  // extend each part's own clothing/skin colour into the transparent
+  // area around its joint, so when the part rotates the area it used
+  // to cover shows filled clothing — never a hole or background box.
+  const jointZones={head:[j.neck],torso:[j.neck,j.hipCenter,j.shoulderL,j.shoulderR],
+    armL:[j.shoulderL],armR:[j.shoulderR],legL:[j.hipL],legR:[j.hipR]};
+  for(const id of ids){
+    const px=parts[id],zones=jointZones[id]||[];
+    const steps=Math.max(3,Math.round(w*0.045));
+    for(let step=0;step<steps;step++){
+      const add=[];
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const i=(y*w+x)*4;if(px[i+3]>=8)continue;
+        const u=x/w,v=y/h;
+        if(!zones.some(z=>Math.hypot(u-z.x,(v-z.y)*h/w)<0.16))continue;
+        for(const nb of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]){
+          const [nx,ny]=nb;if(nx<0||ny<0||nx>=w||ny>=h)continue;
+          const ni=(ny*w+nx)*4;
+          if(px[ni+3]>=8){add.push([i,ni]);break}
+        }
+      }
+      if(!add.length)break;
+      for(const [i,ni] of add){px[i]=px[ni];px[i+1]=px[ni+1];
+        px[i+2]=px[ni+2];px[i+3]=255}
+    }
+  }
+  return parts;
+}
+// Mesh-like bending (Rigby2D bending meshes / GameShipKit triangle
+// mesh): a limb is drawn in horizontal mesh strips whose rotation
+// grows along the limb, so elbows/knees bend instead of the whole
+// part rotating like a stiff paper doll. Pure geometry, testable.
+export function meshStripAngles(angle,strips=14,bend=0.55){
+  return Array.from({length:strips},(_,i)=>{
+    const f=strips<=1?1:i/(strips-1);
+    return angle*(1-bend+bend*f*f);
+  });
+}
+export function prepareRigImage(img,rig=null){
   if(!img||typeof document==='undefined')return img;
-  if(img._rigCanvas)return img._rigCanvas;
+  const rigKey=(rig?.version||0)+'|'+(rig?.kind||'');
+  if(img._rigCanvas&&img._rigKey===rigKey)return img._rigCanvas;
   try{
-    const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
-    if(!w||!h)return img;
+    const nw=img.naturalWidth||img.width,nh=img.naturalHeight||img.height;
+    if(!nw||!nh)return img;
+    const scale=Math.min(1,640/Math.max(nw,nh));
+    const w=Math.max(2,Math.round(nw*scale)),h=Math.max(2,Math.round(nh*scale));
     const c=document.createElement('canvas');c.width=w;c.height=h;
     const ctx=c.getContext('2d',{willReadFrequently:true});
-    ctx.drawImage(img,0,0);
-    const d=ctx.getImageData(0,0,w,h),px=d.data;
-    let keyed=0;
-    for(let i=0;i<px.length;i+=4){
-      const r=px[i],g=px[i+1],b=px[i+2];
-      const mx=Math.max(r,g,b),mn=Math.min(r,g,b);
-      if(mx>238&&mx-mn<18){px[i+3]=0;keyed++}
-      else if(mx>222&&mx-mn<14)px[i+3]=Math.round(px[i+3]*(238-mx)/16);
+    ctx.drawImage(img,0,0,w,h);
+    const raw=ctx.getImageData(0,0,w,h); // throws if canvas tainted
+    const out=removeBackgroundPixels(raw.data,w,h);
+    ctx.putImageData(new ImageData(out.data,w,h),0,0);
+    c._stats=out.stats;c._ok=out.ok;c._bg=out.bg;
+    c._parts=null;
+    if(out.ok){ // build masked part canvases only when removal is proven
+      const masked=maskPartPixels(out.data,w,h,rig||img._rig||{});
+      c._parts={};
+      for(const [id,px] of Object.entries(masked)){
+        const pc=document.createElement('canvas');pc.width=w;pc.height=h;
+        pc.getContext('2d').putImageData(new ImageData(px,w,h),0,0);
+        c._parts[id]=pc;
+      }
     }
-    if(keyed>w*h*0.05)ctx.putImageData(d,0,0);
-    c._rig=img._rig;c._character=img._character;
-    img._rigCanvas=c; return c;
-  }catch{return img}
+    c._rig=rig||img._rig;c._character=img._character;
+    img._rigCanvas=c;img._rigKey=rigKey;img._rigOk=out.ok;
+    img._rigStats=out.stats;
+    return c;
+  }catch{
+    img._rigOk=false;img._rigStats=null; // tainted/unreadable -> fallback
+    return img;
+  }
+}
+// Processed transparent PNG for permanent saving (null if removal failed).
+export function processedCharacterDataUrl(img,rig=null,maxW=420){
+  try{
+    const c=prepareRigImage(img,rig);
+    if(!c||c===img||!c._ok)return null;
+    if(c.width<=maxW)return c.toDataURL('image/png');
+    const s=maxW/c.width,out=document.createElement('canvas');
+    out.width=maxW;out.height=Math.round(c.height*s);
+    out.getContext('2d').drawImage(c,0,0,out.width,out.height);
+    return out.toDataURL('image/png');
+  }catch{return null}
 }
 export function analyzeImageElement(img){
   try{
@@ -303,15 +532,19 @@ export function analyzeImageElement(img){
     const c=document.createElement('canvas');c.width=w;c.height=h;
     const ctx=c.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(img,0,0,w,h);
-    return analyzePixels(ctx.getImageData(0,0,w,h).data,w,h);
+    const raw=ctx.getImageData(0,0,w,h);
+    const out=removeBackgroundPixels(raw.data,w,h);
+    return analyzePixels(out.ok?out.data:raw.data,w,h);
   }catch{return null}
 }
-// Draw rigged character: parts rotate around their pivots.
+// Draw rigged character: masked parts rotate around their pivots. If
+// background removal did not validate, the whole image sways gently —
+// white rectangular parts are impossible by construction.
 // x=centre, ground=feet y, h=height px.
 export function drawRiggedCharacter(ctx,img,rig,{x,ground,h,t=0,
   action='talk',talking=false,flip=false,beat=null}={}){
   if(!img||!rig?.parts)return false;
-  const src=prepareRigImage(img);
+  const src=prepareRigImage(img,rig);
   const iw=src.width||img.width,ih=src.height||img.height;
   if(!iw||!ih)return false;
   const pose=poseFor(action,t,{talking,beat});
@@ -321,27 +554,58 @@ export function drawRiggedCharacter(ctx,img,rig,{x,ground,h,t=0,
   if(flip){ctx.translate(x*2,0);ctx.scale(-1,1)}
   ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();
   ctx.ellipse(x,ground+h*0.015,h*0.24,h*0.035,0,0,7);ctx.fill();
+  if(!src._ok||!src._parts){
+    // FALLBACK: whole image, gentle sway/breathing, rounded clip.
+    ctx.translate(x,ground);ctx.rotate(Math.sin(t*1.9)*0.018);
+    ctx.scale(1+pose.breath*0.012,1+pose.breath*0.008);ctx.translate(-x,-ground);
+    ctx.beginPath();
+    if(ctx.roundRect)ctx.roundRect(x-w/2,top,w,ground-top,Math.min(28,w*0.09));
+    else ctx.rect(x-w/2,top,w,ground-top);
+    ctx.clip();
+    ctx.drawImage(src,x-w/2,top,w,ground-top);
+    ctx.restore();
+    return true;
+  }
   const angles={legL:pose.legL,legR:pose.legR,armL:pose.armL,
     armR:pose.armR,torso:Math.sin(t*2)*0.015+(pose.torsoLean||0),
     head:pose.headTilt+(pose.torsoLean||0)*0.4};
   for(const part of rig.parts){
-    const r=part.rect,ang=angles[part.id]||0;
+    const pc=src._parts[part.id];if(!pc)continue;
+    const ang=angles[part.id]||0;
     ctx.save();
     ctx.translate(px(part.pivot.x),py(part.pivot.y));
     ctx.rotate(ang);
-    // face turn: head narrows + shifts toward look direction
     if(part.id==='head'&&pose.headTurn)
       ctx.transform(1-Math.abs(pose.headTurn)*0.38,0,pose.headTurn*0.10,1,
         pose.headTurn*w*0.045,0);
-    // idle breathing: chest/torso gently expands
     if(part.id==='torso')ctx.scale(1+pose.breath*0.022,1+pose.breath*0.012);
     ctx.translate(-px(part.pivot.x),-py(part.pivot.y));
     const lift=part.id==='legL'?pose.legLiftL:part.id==='legR'?pose.legLiftR:0;
-    ctx.drawImage(src,r.x*iw,r.y*ih,r.w*iw,r.h*ih,
-      px(r.x),py(r.y)-(lift||0)*h,r.w*w,r.h*h*(1-pose.crouch*0.4));
+    const destH=h*(1-pose.crouch*0.4);
+    if(part.id.startsWith('arm')||part.id.startsWith('leg')){
+      // mesh strips: rotation already applied above is the base angle;
+      // add progressive extra bend per strip below the pivot.
+      const strips=14,stripH=ih/strips,angles=meshStripAngles(ang,strips);
+      for(let si=0;si<strips;si++){
+        const sy=si*stripH,extra=angles[si]-ang;
+        if(Math.abs(extra)<0.001){
+          ctx.drawImage(pc,0,sy,iw,stripH+1,px(0),
+            py(sy/ih)-(lift||0)*h,w,destH/strips+1);
+        }else{
+          ctx.save();
+          ctx.translate(px(part.pivot.x),py(part.pivot.y));
+          ctx.rotate(extra);
+          ctx.translate(-px(part.pivot.x),-py(part.pivot.y));
+          ctx.drawImage(pc,0,sy,iw,stripH+1,px(0),
+            py(sy/ih)-(lift||0)*h,w,destH/strips+1);
+          ctx.restore();
+        }
+      }
+    }else{
+      ctx.drawImage(pc,px(0),py(0)-(lift||0)*h,w,destH);
+    }
     ctx.restore();
   }
-  // mouth moves while talking; eyelids blink
   const m=rig.mouth||rig.joints?.mouth;
   if(m&&talking){
     ctx.fillStyle='#8d3b3b';ctx.beginPath();

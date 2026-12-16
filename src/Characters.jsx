@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {loadLibrary,saveCharacter,renameCharacter,deleteCharacter,
-  makeCharacter,analyzeImageElement,drawRiggedCharacter,RIG_REPORT_BN}
+  makeCharacter,analyzeImageElement,drawRiggedCharacter,RIG_REPORT_BN,
+  processedCharacterDataUrl,prepareRigImage}
   from './rig.js';
 import {imageUrl} from './media.js';
 import {CHARACTERS,characterDesignPrompt} from './studio.js';
@@ -62,10 +63,13 @@ export default function Characters({onUse,onChange}){
     setBusy('🎭 এজেন্ট ছবি থেকে ক্যারেক্টার বানিয়ে অটো-রিগ করছে…');
     const img=await loadImg(imgUrl);
     if(!img){setBusy('');setMsg('ছবিটা খোলা যায়নি — আবার চেষ্টা করুন');return}
-    const rec=saveCharacter(makeCharacter({name:nm,img:imgUrl,
-      style:'custom',clothing:clothing||desc,source,
-      analysis:analyzeImageElement(img)}));
-    setBusy('');setMsg('✅ "'+rec.name+'" তৈরি, অটো-রিগ হয়েছে, লাইব্রেরিতে সেভ (ফোন + ক্লাউড)।');
+    const rig=(await import('./rig.js')).autoRig({name:nm,
+      analysis:analyzeImageElement(img)});
+    prepareRigImage(img,rig); // flood-fill bg removal + alpha validation
+    const clean=processedCharacterDataUrl(img,rig); // transparent PNG
+    const rec=saveCharacter(makeCharacter({name:nm,img:clean||imgUrl,
+      style:'custom',clothing:clothing||desc,source,rig}));
+    setBusy('');setMsg('✅ "'+rec.name+'" তৈরি, ব্যাকগ্রাউন্ড সরিয়ে অটো-রিগ হয়েছে, লাইব্রেরিতে সেভ (ফোন + ক্লাউড)।');
     refresh();setSel(rec);
   }
   async function createAi(){
@@ -87,7 +91,7 @@ export default function Characters({onUse,onChange}){
       c.width=Math.round(img.naturalWidth*scale);
       c.height=Math.round(img.naturalHeight*scale);
       c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-      createFromImage(c.toDataURL('image/jpeg',0.82),'upload');
+      createFromImage(c.toDataURL('image/png'),'upload');
     };
     r.readAsDataURL(f);
   }
