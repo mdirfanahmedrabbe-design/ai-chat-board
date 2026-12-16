@@ -1,8 +1,8 @@
 // In-app update (v3.3): checks version.json in the GitHub repo.
 // Same package + same signing key => new APK installs OVER the old one,
 // chats/memory/settings all stay. Never delete the app to update.
-export const APP_VERSION='3.8.0';
-export const APP_VERSION_CODE=12;
+export const APP_VERSION='3.9.1';
+export const APP_VERSION_CODE=16;
 export const VERSION_URL='https://raw.githubusercontent.com/mdirfanahmedrabbe-design/ai-chat-board/main/version.json';
 
 export function cmpVersion(a,b){
@@ -14,11 +14,13 @@ export function cmpVersion(a,b){
   return 0;
 }
 export async function checkUpdate(){
-  const r=await fetch(VERSION_URL+'?t='+Date.now(),{cache:'no-store'});
+  const r=await fetch(VERSION_URL+'?t='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(15000)});
   if(!r.ok)throw new Error('আপডেট তথ্য পাওয়া যায়নি (HTTP '+r.status+')');
   const v=await r.json();
-  const newer=cmpVersion(v.version,APP_VERSION)>0||
-    (Number(v.versionCode)||0)>APP_VERSION_CODE;
+  const newer=cmpVersion(v.version,APP_VERSION)>0&&
+    (Number(v.versionCode)||0)>APP_VERSION_CODE&&
+    (!v.package||v.package==='com.hafijur.aichatboard')&&
+    /^https:\/\//.test(v.apkUrl||'');
   return {current:APP_VERSION,latest:v.version||'',versionCode:v.versionCode||null,
     apkUrl:v.apkUrl||'',notes_bn:v.notes_bn||'',newer};
 }

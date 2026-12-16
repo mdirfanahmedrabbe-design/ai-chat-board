@@ -1,7 +1,7 @@
 // Free LLM rotation — no key needed by default. Server providers (keys in Cloudflare) auto-join.
 import {SERVER_PROVIDERS} from './providers.js';
-import {BENGALI_RULES,correctBengali,needsProofread} from './spell.js';
-export {BENGALI_RULES,correctBengali};
+import {BENGALI_RULES,LANGUAGE_RULES,correctBengali,cleanBengaliAnswer,detectMixedLanguage,isBengaliText,wantsEnglish,needsProofread} from './spell.js';
+export {BENGALI_RULES,LANGUAGE_RULES,correctBengali,cleanBengaliAnswer};
 export {SERVER_PROVIDERS};
 export const LLM_PROXY='https://ai-chat-llm.mdrabbekhan00.workers.dev';
 export const APP_KEY='bca9619605f8816bf3b38597b09a11b1762d68bc51a29f62';
@@ -9,16 +9,16 @@ let serverCache=null,serverAt=0;
 export async function serverProviders(){
   if(serverCache&&Date.now()-serverAt<300000)return serverCache;
   try{
-    const r=await fetch(LLM_PROXY+'/providers',{headers:{authorization:`Bearer ${APP_KEY}`}});
+    const r=await fetch(LLM_PROXY+'/providers',{headers:{authorization:`Bearer ${APP_KEY}`},signal:AbortSignal.timeout(12000)});
     const b=await r.json().catch(()=>({}));
     serverCache=r.ok&&Array.isArray(b.providers)?b.providers:[];
   }catch{serverCache=[]}
   serverAt=Date.now(); return serverCache;
 }
-async function callServer(provider,model,messages,system){
+async function callServer(provider,model,messages,system,timeoutMs=60000){
   const r=await fetch(LLM_PROXY+'/chat',{method:'POST',
     headers:{authorization:`Bearer ${APP_KEY}`,'content-type':'application/json'},
-    body:JSON.stringify({provider,model,messages,system:system||BASE_SYSTEM}),signal:AbortSignal.timeout(90000)});
+    body:JSON.stringify({provider,model,messages,system:system||BASE_SYSTEM}),signal:AbortSignal.timeout(timeoutMs)});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error||`HTTP ${r.status}`),{status:r.status});
   if(!b.text)throw new Error('খালি উত্তর'); return b.text;
@@ -71,18 +71,18 @@ export const KEY_PROVIDERS = {
   ai21:{label:'AI21',url:'https://api.ai21.com/studio/v1/chat/completions',keyUrl:'https://studio.ai21.com/account/api-key',models:['jamba-large','jamba-mini']},
   hyperbolic:{label:'Hyperbolic',url:'https://api.hyperbolic.xyz/v1/chat/completions',keyUrl:'https://app.hyperbolic.xyz/settings',models:['meta-llama/Meta-Llama-3.1-405B-Instruct','deepseek-ai/DeepSeek-V3','Qwen/Qwen3-235B-A22B']},
 };
-export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারীর ভাষায় (বাংলা হলে বাংলায়) সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+BENGALI_RULES;
-async function callOpenAI(url,model,messages,key,system){
+export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারী বাংলায় লিখলে উত্তর ১০০% শুদ্ধ বাংলায় দাও — ইংরেজি বাক্য একদম নয় (শুধু নাম/প্রযুক্তিগত শব্দ/কোড/লিংক ছাড়া)। সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+LANGUAGE_RULES+'\n'+BENGALI_RULES;
+async function callOpenAI(url,model,messages,key,system,timeoutMs=60000){
   const SYSUSE=system||BASE_SYSTEM;
   const h={'content-type':'application/json'}; if(key)h.authorization=`Bearer ${key}`;
-  const r=await fetch(url,{method:'POST',headers:h,signal:AbortSignal.timeout(90000),body:JSON.stringify({model,messages:[{role:'system',content:SYSUSE},...messages],temperature:0.6,max_tokens:2500})});
+  const r=await fetch(url,{method:'POST',headers:h,signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({model,messages:[{role:'system',content:SYSUSE},...messages],temperature:0.6,max_tokens:2500})});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error?.message||`HTTP ${r.status}`),{status:r.status});
   let t=b?.choices?.[0]?.message?.content; if(Array.isArray(t))t=t.map(x=>x.text||'').join(''); t=String(t||'').trim(); if(!t)throw new Error('খালি উত্তর'); return t;
 }
-async function callGemini(model,messages,key,system){
+async function callGemini(model,messages,key,system,timeoutMs=60000){
   const prompt=(system||BASE_SYSTEM)+'\n\n'+messages.map(m=>(m.role==='user'?'ব্যবহারকারী: ':'AI: ')+m.content).join('\n');
-  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.6,maxOutputTokens:2500}})});
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,{method:'POST',headers:{'content-type':'application/json'},signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.6,maxOutputTokens:2500}})});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error?.message||`HTTP ${r.status}`),{status:r.status});
   const t=b?.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('').trim(); if(!t)throw new Error('খালি উত্তর'); return t;
@@ -90,20 +90,22 @@ async function callGemini(model,messages,key,system){
 // Auto rotation: try chosen model first (or all), on 429/error mark red, next automatically.
 // onSwitch(prevLabel,nextLabel): called when a provider fails and the next takes over
 // MID-TASK — caller passes full task state in messages, so work resumes from same point.
-export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,system,maxTokens,noRace=false}={}){
-  system=system?system+'\n'+BENGALI_RULES:BASE_SYSTEM;
+export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,system,maxTokens,noRace=false,deadlineMs=150000,perAttemptMs=60000}={}){
+  const hardDeadline=Date.now()+deadlineMs;
+  const attemptTimeout=()=>Math.max(1000,Math.min(perAttemptMs,hardDeadline-Date.now()));
+  system=system?system+'\n'+LANGUAGE_RULES+'\n'+BENGALI_RULES:BASE_SYSTEM;
   const attempts=[];
   const free = choice==='auto'?FREE_MODELS:[...FREE_MODELS.filter(m=>m.id===choice),...FREE_MODELS.filter(m=>m.id!==choice)];
-  for(const m of free)attempts.push({id:m.id,label:m.label,run:()=>callOpenAI(m.url,m.model,messages,null,system)});
+  for(const m of free)attempts.push({id:m.id,label:m.label,run:()=>callOpenAI(m.url,m.model,messages,null,system,attemptTimeout())});
   // Server-key providers (user enters nothing): auto-included when secret set on server.
   for(const p of await serverProviders())
     for(const model of p.models)
       attempts.push({id:`srv-${p.id}`,label:`${p.label} ${model} (সার্ভার)`,
-        run:()=>callServer(p.id,model,messages,system)});
+        run:()=>callServer(p.id,model,messages,system,attemptTimeout())});
   for(const [pid,p] of Object.entries(KEY_PROVIDERS)){
     (keys[pid]||[]).filter(Boolean).forEach((k,i)=>(p.models||[p.model]).forEach(model=>
       attempts.push({id:`${pid}-${i}`,label:`${p.label} ${model} #${i+1}`,
-        run:()=>pid==='gemini'?callGemini(model,messages,k,system):callOpenAI(p.url,model,messages,k,system)})));
+        run:()=>pid==='gemini'?callGemini(model,messages,k,system,attemptTimeout()):callOpenAI(p.url,model,messages,k,system,attemptTimeout())})));
   }
   const t0=Date.now();
   // Superfast: short chat questions race top-2 free models, first answer wins.
@@ -118,7 +120,9 @@ export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,s
     }catch{/* both failed: fall through to full rotation */}
   }
   let last=null, prevFailed=null;
+  const deadline=hardDeadline; // never spin for hours on a 3GB phone
   for(const a of attempts){
+    if(Date.now()>deadline)break;
     try{
       if(prevFailed)onSwitch?.(prevFailed,a.label);
       onStatus?.(a.id,'trying'); const text=await a.run(); onStatus?.(a.id,'healthy');
@@ -133,7 +137,23 @@ export async function ask(messages,opts={}){
   catch(e){ throw new Error(e.message+' ১ মিনিট অপেক্ষা করে আবার পাঠান।'); }
   // Bengali spelling layer: dictionary corrector always; one fast proofread
   // pass only for long answers where errors are detected (keeps speed).
-  let text=correctBengali(res.text);
+  const lastUser=[...messages].reverse().find(m=>m.role==='user')?.content||'';
+  const bnUser=isBengaliText(lastUser)&&!wantsEnglish(lastUser);
+  let text=bnUser?cleanBengaliAnswer(res.text):correctBengali(res.text);
+  // Still English sentences / garbled English in a Bengali answer: one fast
+  // rewrite pass into 100% Bengali (names/terms/code/URLs kept).
+  if(bnUser&&!opts.noProofread&&detectMixedLanguage(text).mixed){
+    try{
+      const rw=await Promise.race([
+        askRaw([{role:'user',content:'নিচের উত্তরটা পুরোপুরি শুদ্ধ বাংলায় আবার লেখো। ইংরেজি বাক্য একটাও থাকবে না — শুধু নাম, প্রযুক্তিগত শব্দ, কোড ও লিংক ইংরেজিতে থাকতে পারে। অর্থ ও সাজ একই রাখো, কিছু যোগ/বাদ দেবে না, ব্যাখ্যা দেবে না, শুধু বাংলা উত্তরটা দাও।\n\n'+text}],
+          {choice:'kilo-lightning',keys:opts.keys||{},noRace:true,
+           system:'তুমি বাংলা সম্পাদক। শুধু ১০০% বাংলায় লেখা উত্তরটা দাও।'}),
+        new Promise((_,rej)=>setTimeout(()=>rej(new Error('rewrite timeout')),25000))]);
+      const fixed=cleanBengaliAnswer(rw.text);
+      if(fixed&&!detectMixedLanguage(fixed).englishDominant&&
+         fixed.length>text.length*0.5)text=fixed;
+    }catch{/* cleaned text stands */}
+  }
   if(needsProofread(res.text)&&!opts.noProofread){
     try{
       const proof=await Promise.race([
@@ -141,7 +161,7 @@ export async function ask(messages,opts={}){
           {choice:'kilo-lightning',keys:opts.keys||{},noRace:true,
            system:'তুমি বাংলা প্রুফরিডার। শুধু শুদ্ধ করা লেখাটা দাও।'}),
         new Promise((_,rej)=>setTimeout(()=>rej(new Error('proofread timeout')),25000))]);
-      const fixed=correctBengali(proof.text);
+      const fixed=bnUser?cleanBengaliAnswer(proof.text):correctBengali(proof.text);
       if(fixed.length>text.length*0.7&&fixed.length<text.length*1.3)text=fixed;
     }catch{/* proofread optional: dictionary-corrected text stands */}
   }
@@ -149,11 +169,18 @@ export async function ask(messages,opts={}){
 }
 export const maskKey=k=>k.length>8?`${k.slice(0,4)}…${k.slice(-4)}`:'••••';
 // Vision: Muse Ember accepts images (verified). Falls back with honest error.
-export async function askVision(images,prompt){
+export async function askVision(images,prompt,{timeoutMs=60000}={}){
+  const visionDeadline=Date.now()+timeoutMs;
   const content=[{type:'text',text:prompt},...images.slice(0,5).map(u=>({type:'image_url',image_url:{url:u}}))];
   const t0=Date.now();
-  const text=await callOpenAI('https://ai-gateway.kilo.ai/api/v1/chat/completions',
-    'meta/muse-ember-1.1:free',[{role:'user',content}],null,
-    'তুমি ছবি/ভিডিওর ফ্রেম দেখে বাংলায় সহজ করে বর্ণনা ও উত্তর দাও। যা দেখছ শুধু তাই বলো, আন্দাজ করো না।');
-  return {text:correctBengali(text),by:'Muse Ember (ছবি দেখে)',ms:Date.now()-t0};
+  const sys='তুমি ছবি/ভিডিওর ফ্রেম দেখে বাংলায় সহজ করে বর্ণনা ও উত্তর দাও। যা দেখছ শুধু তাই বলো, আন্দাজ করো না।';
+  let lastErr=null;
+  for(const model of ['meta/muse-ember-1.1:free','nvidia/nemotron-3.5-super-vl:free','nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free']){
+    const left=visionDeadline-Date.now(); if(left<1000)break;
+    try{const text=await callOpenAI('https://ai-gateway.kilo.ai/api/v1/chat/completions',
+      model,[{role:'user',content}],null,sys,left);
+      return {text:cleanBengaliAnswer(text),by:'ছবি দেখে AI',ms:Date.now()-t0};}
+    catch(e){lastErr=e}
+  }
+  throw new Error('ছবি দেখার AI এখন ব্যস্ত — আবার পাঠান। ('+(lastErr?.message||'')+')');
 }

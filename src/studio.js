@@ -9,6 +9,7 @@
 //   device speechSynthesis fallback), many style presets.
 import {imageUrl} from './media.js';
 import {correctBengali,correctTitle} from './spell.js';
+import {TIMEOUTS,withTimeout,mapLimit,isCancelled,sceneCountForRequest} from './pipeline.js';
 
 export const CHARACTERS=[
   {id:'rafik',name:'রফিক',img:'characters/rafik.png'},
@@ -84,7 +85,7 @@ export function applyVillageStyle(scenes,q=''){
     narration:sc.narration||'',speaker:sc.speaker||sc.character||'',
   }));
 }
-export function villageStoryboardPrompt(q){
+export function villageStoryboardPrompt(q,count=sceneCountForRequest(q)){
   return 'এই লেখা/গল্প থেকে "'+VILLAGE_STYLE.name_bn+'" স্টাইলে কার্টুন ভিডিওর storyboard JSON তালিকা দাও।\n'
     +VILLAGE_STYLE_PROMPT+'\n'
     +'গল্প সাজাবে: শুরুতে পরিবার ও সমস্যা, মাঝখানে ঘটনা/ভুল বোঝাবুঝি/আবেগ, শেষে নৈতিক শিক্ষা বা মন ভালো করা মোড়। ব্যবহারকারীর গল্প/বিষয় থাকলে সেটাই রাখবে, না থাকলে গ্রামের পরিবারের ছোট মৌলিক গল্প বানাবে।\n'
@@ -130,31 +131,33 @@ const chunks=(text,n=180)=>{const out=[];let cur='';
     while(cur.length>n){out.push(cur.slice(0,n));cur=cur.slice(n)}
   }
   if(cur)out.push(cur.trim()); return out.filter(Boolean).slice(0,12)};
-async function fetchAudio(url){
-  const r=await fetch(url);
+async function fetchAudio(url,timeoutMs=15000){
+  const r=await fetch(url,{signal:AbortSignal.timeout(Math.max(1000,timeoutMs))});
   const type=r.headers.get('content-type')||'';
-  if(!r.ok||!type.includes('audio'))throw new Error('TTS '+r.status);
+  if(!r.ok||!(type.includes('audio')||type.includes('octet-stream')))throw new Error('TTS '+r.status);
   const buf=await r.arrayBuffer();
   if(buf.byteLength<1000)throw new Error('TTS খালি');
   return buf;
 }
 // Returns {url,by,downloadable,preset} — mp3 blob URL when possible.
-export async function makeVoice(text,preset=VOICE_PRESETS[0]){
+export async function makeVoice(text,preset=VOICE_PRESETS[0],{allowDevice=true,timeoutMs=30000}={}){
+  const voiceDeadline=Date.now()+timeoutMs;
+  const left=()=>voiceDeadline-Date.now();
   const clean=correctBengali(String(text||'').trim()); if(!clean)throw new Error('ভয়েসের লেখা দিন — যেমন: ভয়েস বানাও: আসসালামু আলাইকুম');
   // 1) Pollinations human-like voices (nova/alloy free; rate-limited)
   try{
-    const buf=await fetchAudio(`https://gen.pollinations.ai/audio/${encodeURIComponent(clean.slice(0,600))}?voice=${preset.voice}`);
+    const buf=await fetchAudio(`https://gen.pollinations.ai/audio/${encodeURIComponent(clean.slice(0,600))}?voice=${preset.voice}`,left());
     return {url:URL.createObjectURL(new Blob([buf],{type:'audio/mpeg'})),by:'Pollinations '+preset.label,downloadable:true,preset};
   }catch{}
   // 2) Google Translate TTS (Bengali/English, chunked, merged mp3 frames)
   try{
     const parts=[];
-    for(const c of chunks(clean))
-      parts.push(await fetchAudio(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(c)}&tl=${preset.lang}&client=tw-ob`));
+    for(const c of chunks(clean)){ if(left()<1000)throw new Error('ভয়েস সময় শেষ');
+      parts.push(await fetchAudio(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(c)}&tl=${preset.lang}&client=tw-ob`,left())); }
     return {url:URL.createObjectURL(new Blob(parts,{type:'audio/mpeg'})),by:'Google '+preset.label,downloadable:true,preset};
   }catch{}
   // 3) Device speechSynthesis (play only, no file)
-  if('speechSynthesis' in window){
+  if(allowDevice&&'speechSynthesis' in window){
     const u=new SpeechSynthesisUtterance(clean);
     u.lang=preset.lang==='bn'?'bn-BD':'en-US'; u.pitch=preset.pitch; u.rate=preset.rate;
     const vs=speechSynthesis.getVoices();
@@ -164,19 +167,23 @@ export async function makeVoice(text,preset=VOICE_PRESETS[0]){
   }
   throw new Error('ভয়েস সেবা এখন ব্যস্ত — ১ মিনিট পরে আবার চেষ্টা করুন');
 }
-async function voiceBuffer(ctx,text,preset){
+async function voiceBuffer(ctx,text,preset,timeoutMs=TIMEOUTS.voiceScene){
   try{
-    const v=await makeVoice(text,preset);
-    if(!v.url)return null;
-    const buf=await (await fetch(v.url)).arrayBuffer();
-    return await ctx.decodeAudioData(buf);
+    return await withTimeout(async()=>{
+      const v=await makeVoice(text,preset,{allowDevice:false,timeoutMs});
+      if(!v.url)return null;
+      const buf=await (await fetch(v.url,{signal:AbortSignal.timeout(10000)})).arrayBuffer();
+      return await ctx.decodeAudioData(buf);
+    },timeoutMs,{fallback:null,label:'ভয়েস'});
   }catch{return null}
 }
 
 // ---------- canvas video rendering ----------
-const loadImg=src=>new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';
-  im.onload=()=>res(im);im.onerror=()=>res(null);im.src=src;
-  setTimeout(()=>res(null),20000)});
+const loadImg=(src,timeoutMs=TIMEOUTS.imageScene)=>new Promise(res=>{
+  const im=new Image();im.crossOrigin='anonymous';let done=false;
+  const finish=v=>{if(!done){done=true;clearTimeout(timer);res(v)}};
+  const timer=setTimeout(()=>finish(null),timeoutMs); // slow image gen -> drawn fallback
+  im.onload=()=>finish(im);im.onerror=()=>finish(null);im.src=src;});
 function wrap(ctx,text,x,y,maxW,lh,maxLines=3){
   const words=String(text||'').split(/\s+/);const lines=[];let line='';
   for(const w of words){const t=line?line+' '+w:w;
@@ -230,17 +237,18 @@ function drawBackground(ctx,W,H,scene,img,t){
   ctx.restore();
 }
 function recorderFor(canvas,audioStream){
-  const stream=canvas.captureStream(30);
+  const stream=canvas.captureStream(24);
   if(audioStream)for(const tr of audioStream.getAudioTracks())stream.addTrack(tr);
-  const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm']
+  const mime=['video/webm;codecs=vp8,opus','video/webm','video/mp4']
     .find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
   if(!mime)throw new Error('এই ফোনে ভিডিও রেকর্ড সাপোর্ট নেই (MediaRecorder)');
-  const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:2500000});
+  const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:1400000});
   const parts=[];rec.ondataavailable=e=>e.data.size&&parts.push(e.data);
-  const done=new Promise(res=>rec.onstop=()=>res(new Blob(parts,{type:'video/webm'})));
+  const done=new Promise((res,rej)=>{rec.onstop=()=>res(new Blob(parts,{type:mime.split(';')[0]}));rec.onerror=e=>rej(new Error('ভিডিও রেকর্ডে সমস্যা হয়েছে'))});
   return {rec,done};
 }
-const raf=()=>new Promise(r=>requestAnimationFrame(r));
+const raf=()=>Promise.race([new Promise(r=>requestAnimationFrame(r)),
+  new Promise(r=>setTimeout(r,80))]);
 
 
 // ---------- animated puppet characters (v3.8) ----------
@@ -352,33 +360,51 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
 }
 
 // scenes: [{title,text/dialogue,character(name),action,hue,bgPrompt,seconds}]
-export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,preset=VOICE_PRESETS[0],captions=false,onProgress}={}){
-  const [W,H]=aspect==='9:16'?[540,960]:aspect==='1:1'?[720,720]:[960,540];
+export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,preset=VOICE_PRESETS[0],captions=false,onProgress,signal,maxScenes=6}={}){
+  signal?.throwIfCancelled?.();
+  const [W,H]=aspect==='9:16'?[480,854]:aspect==='1:1'?[640,640]:[854,480];
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
   const ctx=canvas.getContext('2d');
-  const list=(scenes||[]).filter(s=>s&&(s.text||s.dialogue||s.title)).slice(0,10);
+  const list=(scenes||[]).filter(s=>s&&(s.text||s.dialogue||s.title)).slice(0,maxScenes);
   if(!list.length)throw new Error('ভিডিওর দৃশ্য নেই');
   // preload backgrounds + characters + voice
-  const prepared=[];
-  for(let i=0;i<list.length;i++){
-    const s=list[i];
-    onProgress?.(`🎬 দৃশ্য ${i+1}/${list.length} তৈরি হচ্ছে…`);
-    const bg=s.bgImg?await loadImg(s.bgImg):s.bgPrompt?await loadImg(imageUrl(s.bgPrompt,W,H)):null;
-    const ch=s.characterImg?await loadImg(s.characterImg):s.character?await loadImg(charByName(s.character).img):null;
-    prepared.push({...s,title:correctTitle(s.title||''),text:correctBengali(s.text||''),narration:correctBengali(s.narration||''),dialogue:correctBengali(s.dialogue||''),bg,ch,seconds:Math.min(10,Math.max(3,s.seconds||(s.narration&&s.dialogue?6:4.5)))});
-  }
+  onProgress?.('🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে… (প্রতি দৃশ্য সর্বোচ্চ ২০ সেকেন্ড, না হলে আঁকা ব্যাকগ্রাউন্ড)');
+  let imgDone=0;
+  const prepared=await Promise.all(list.map(async s=>{
+    signal?.throwIfCancelled?.();
+    const [bg,ch]=await Promise.all([
+      s.bgImg?loadImg(s.bgImg,TIMEOUTS.imageScene)
+        :s.bgPrompt?loadImg(imageUrl(s.bgPrompt,W,H),TIMEOUTS.imageScene):null,
+      s.characterImg?loadImg(s.characterImg,TIMEOUTS.imageScene):null]);
+    imgDone++;onProgress?.(`🖼 ব্যাকগ্রাউন্ড তৈরি… (${imgDone}/${list.length} দৃশ্য)`);
+    return {...s,title:correctTitle(s.title||''),text:correctBengali(s.text||''),narration:correctBengali(s.narration||''),dialogue:correctBengali(s.dialogue||''),bg,ch,seconds:Math.min(12,Math.max(3,s.seconds||(s.narration&&s.dialogue?6:4.5)))};
+  }));
   let actx=null,dest=null,buffers=[];
   if(voiceover){
-    try{actx=new (window.AudioContext||window.webkitAudioContext)();
+    try{actx=new (window.AudioContext||window.webkitAudioContext)();await actx.resume().catch(()=>{});
       dest=actx.createMediaStreamDestination();
-      for(const s of prepared){
+      onProgress?.('🎙 ভয়েস তৈরি হচ্ছে… (প্রতি দৃশ্য সর্বোচ্চ ১৫ সেকেন্ড, না হলে ভয়েস ছাড়াই ভিডিও হবে)');
+      let voiceDone=0;
+      buffers=await mapLimit(prepared,3,async s=>{
+        signal?.throwIfCancelled?.();
         const parts=[];
         if(s.narration)parts.push([s.narration,preset]);
         if(s.dialogue&&s.dialogue!==s.narration)parts.push([s.dialogue,voiceForSpeaker(s.speaker||s.character,preset)]);
         if(!parts.length)parts.push([s.text||s.title,preset]);
-        const bufs=[]; for(const [t,p] of parts){const b=await voiceBuffer(actx,t,p); if(b)bufs.push(b)}
-        buffers.push(bufs);
-      }
+        // whole scene (narration+dialogue together) hard-capped at 15s
+        const bufs=await withTimeout(async()=>{
+          const out=[];
+          for(const [t,p] of parts){
+            const b=await voiceBuffer(actx,t,p,TIMEOUTS.voiceScene);
+            if(b)out.push(b);
+          }
+          return out;
+        },TIMEOUTS.voiceScene,{fallback:[],signal,label:'দৃশ্যের ভয়েস'});
+        const vdur=bufs.reduce((a,b)=>a+b.duration,0);
+        if(vdur)s.seconds=Math.min(20,Math.max(s.seconds,vdur+0.4));
+        voiceDone++;onProgress?.(`🎙 ভয়েস তৈরি… (${voiceDone}/${prepared.length} দৃশ্য)`);
+        return bufs;
+      });
     }catch{actx=null}
   }
   const {rec,done}=recorderFor(canvas,dest?.stream);
@@ -391,7 +417,10 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
         src.connect(dest);src.start(at);at+=b.duration;}}
     const t0=performance.now();
     for(;;){
-      const t=(performance.now()-t0)/1000; if(t>=s.seconds)break;
+      if(signal?.cancelled){try{rec.stop()}catch{} actx?.close().catch(()=>{});
+        signal.throwIfCancelled();}
+      const t=(performance.now()-t0)/1000;
+      if(t>=s.seconds||t>s.seconds+2)break; // hard cap per scene
       const p=t/s.seconds;
       drawBackground(ctx,W,H,s,s.bg,p);
       {
@@ -422,7 +451,7 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
           const bw=Math.min(W*0.52,ctx.measureText(s.dialogue).width+40);
           const bx=Math.min(W-bw-14,cx+W*0.08),by=H*0.1;
           ctx.fillStyle='rgba(255,255,255,.95)';
-          ctx.beginPath();ctx.roundRect(bx,by,bw,H*0.17,16);ctx.fill();
+          ctx.beginPath();if(ctx.roundRect)ctx.roundRect(bx,by,bw,H*0.17,16);else ctx.rect(bx,by,bw,H*0.17);ctx.fill();
           ctx.fillStyle='#16324a';ctx.textAlign='center';
           wrap(ctx,s.dialogue,bx+bw/2,by+H*0.055,bw-24,H*0.05,2);
         }
@@ -432,7 +461,7 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
         ctx.fillRect(0,H*0.03,W,H*0.1);ctx.fillStyle='#fff';
         ctx.fillText(String(s.title).slice(0,60),W/2,H*0.105);}
       if(captions)subtitle(ctx,W,H,s.dialogue||s.narration||s.text); // no captions by default (user order)
-      onProgress?.(`🎬 ভিডিও তৈরি হচ্ছে… ${Math.round((elapsed+t)/total*100)}%`);
+      if(Math.floor(t*4)!==Math.floor((t-0.02)*4))onProgress?.(`🎬 ভিডিও রেন্ডার হচ্ছে… ${Math.min(99,Math.round((elapsed+t)/total*100))}% (দৃশ্য ${i+1}/${prepared.length}, স্ক্রিন অন রাখুন)`);
       await raf();
     }
     elapsed+=s.seconds;
@@ -441,20 +470,20 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
   actx?.close().catch(()=>{});
   return {url:URL.createObjectURL(blob),blob,seconds:Math.round(total)};
 }
-export function scenesFromText(text){
+export function scenesFromText(text,count=sceneCountForRequest(text)){
   const clean=String(text||'').replace(/ভিডিও\s*(বানাও|তৈরি করো|তৈরি|বানিয়ে দাও|দাও)|কার্টুন\s*ভিডিও/gi,' ').replace(/^[:：\s]+/,'').trim();
-  const parts=correctBengali(clean).split(/(?<=[।.!?\n])\s*/).map(s=>s.trim()).filter(s=>s.length>2).slice(0,8);
+  const parts=correctBengali(clean).split(/(?<=[।.!?\n])\s*/).map(s=>s.trim()).filter(s=>s.length>2).slice(0,count);
   const chars=CHARACTERS.map(c=>c.name);
   const scenes=(parts.length?parts:[clean||'গ্রামের এক পরিবারের ছোট্ট গল্প']).map((p,i)=>({
     title:i===0?'🏡 বাংলা গ্রাম কার্টুন গল্প':'',text:p,
     narration:i===0?p:'',dialogue:i===0?'':p,
-    character:chars[i%chars.length],speaker:chars[i%chars.length],
+    character:chars[i%2],speaker:chars[i%2],listener:chars[(i+1)%2],
     action:i%2?'হাঁটে':'কথা বলে',hue:110+i*14,seconds:5.5}));
   return applyVillageStyle(scenes,text);
 }
-export const isVideoMakeRequest=q=>/ভিডিও\s*(বানাও|তৈরি|বানিয়ে|দাও)|কার্টুন\s*(ভিডিও|গল্প)|গ্রাম.*গল্প.*ভিডিও|video\s*(make|create)/i.test(q||'');
-export const isRecreateRequest=q=>/কার্টুন|আবার\s*বানাও|একই\s*রকম|পুনরায়|recreate|remake|আমার\s*ক্যারেক্টার/i.test(q||'');
-export const isEditRequest=q=>/এডিট|কাট|ছোট\s*কর|ট্রিম|trim|সাবটাইটেল|subtitle|শিরোনাম|title|স্পিড|speed|দ্রুত|ধীর|শব্দ\s*বন্ধ|mute|9:16|16:9|1:1|খাড়া|লম্বা\s*ভিডিও/i.test(q||'');
+export const isVideoMakeRequest=q=>/ভিডিও(টা)?\s*(বানাও|তৈরি|বানিয়ে|দাও|চাই)|কার্টুন\s*(ভিডিও|গল্প)|গ্রাম.*গল্প.*ভিডিও|video\s*(make|create)/i.test(q||'');
+export const isRecreateRequest=q=>/আবার\s*বানাও|একই\s*রকম.*বানাও|পুনরায়\s*বানাও|recreate|remake/i.test(q||'');
+export const isEditRequest=q=>/ভিডিও.*(এডিট|কাট|ট্রিম)|এডিট\s*কর|ট্রিম|trim|সাবটাইটেল\s*বসাও|subtitle|স্পিড\s*(বাড়াও|কমাও|কর)|speed|শব্দ\s*বন্ধ|mute|9:16|16:9|1:1|খাড়া\s*কর/i.test(q||'');
 export function parseEdit(q,duration=0){
   const s=String(q||'');const bn=n=>Number(String(n).replace(/[০-৯]/g,d=>'০১২৩৪৫৬৭৮৯'.indexOf(d)));
   let start=0,end=duration||0;
@@ -478,15 +507,17 @@ export function parseEdit(q,duration=0){
     title:/শিরোনাম|title|নাম\s*লেখ/i.test(s)?text:''};
 }
 // Edit an uploaded video file client-side; returns {url,blob,seconds}
-export async function editVideoFile(file,edit,{onProgress}={}){
+export async function editVideoFile(file,edit,{onProgress,signal}={}){
+  signal?.throwIfCancelled?.();
   const url=URL.createObjectURL(file);
   const v=document.createElement('video');
   v.playsInline=true;v.crossOrigin='anonymous';v.src=url;
-  await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=()=>rej(new Error('ভিডিও পড়া যায়নি'))});
-  const dur=v.duration||0;
+  await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=()=>rej(new Error('ভিডিও পড়া যায়নি'));setTimeout(()=>rej(new Error('ভিডিও পড়তে দেরি হচ্ছে')),20000)});
+  let dur=v.duration||0;
+  if(!isFinite(dur)){v.currentTime=1e7;await new Promise(r=>{v.ondurationchange=r;setTimeout(r,3000)});dur=isFinite(v.duration)?v.duration:60;v.currentTime=0;}
   const start=Math.min(edit.start||0,Math.max(0,dur-0.5));
   const end=edit.end&&edit.end>start?Math.min(edit.end,dur):dur;
-  const [W,H]=edit.aspect==='9:16'?[540,960]:edit.aspect==='1:1'?[720,720]:[960,540];
+  const [W,H]=edit.aspect==='9:16'?[480,854]:edit.aspect==='1:1'?[640,640]:[854,480];
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
   const ctx=canvas.getContext('2d');
   v.currentTime=start;
@@ -497,9 +528,11 @@ export async function editVideoFile(file,edit,{onProgress}={}){
     if(cs)audioStream=cs}catch{}}
   const {rec,done}=recorderFor(canvas,audioStream);
   rec.start(250);
-  await v.play().catch(()=>{throw new Error('ভিডিও চালানো যায়নি — আবার চেষ্টা করুন')});
+  try{await v.play()}catch{try{rec.stop()}catch{} URL.revokeObjectURL(url);throw new Error('ভিডিও চালানো যায়নি — আবার চেষ্টা করুন')}
   const t0=performance.now(),span=(end-start)/(edit.speed||1);
   for(;;){
+    if(signal?.cancelled){v.pause();try{rec.stop()}catch{}
+      URL.revokeObjectURL(url);signal.throwIfCancelled();}
     const t=(performance.now()-t0)/1000;
     if(v.currentTime>=end||v.ended||t>span+3)break;
     // cover-fit draw
@@ -510,18 +543,18 @@ export async function editVideoFile(file,edit,{onProgress}={}){
       ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(0,H*0.03,W,H*0.095);
       ctx.fillStyle='#fff';ctx.fillText(correctTitle(edit.title).slice(0,60),W/2,H*0.095);}
     subtitle(ctx,W,H,correctBengali(edit.subtitle||''));
-    onProgress?.(`✂️ ভিডিও এডিট হচ্ছে… ${Math.min(99,Math.round(t/span*100))}%`);
+    if(Math.floor(t*4)!==Math.floor((t-0.02)*4))onProgress?.(`✂️ ভিডিও এডিট হচ্ছে… ${Math.min(99,Math.round(t/span*100))}% (স্ক্রিন অন রাখুন)`);
     await raf();
   }
   v.pause();rec.stop();
   const blob=await done;URL.revokeObjectURL(url);
   return {url:URL.createObjectURL(blob),blob,seconds:Math.round(span)};
 }
-export function parseStoryboard(text,fallbackScenes){
+export function parseStoryboard(text,fallbackScenes,count=6){
   try{
     const m=String(text).match(/\[[\s\S]*\]/); if(!m)throw 0;
     const arr=JSON.parse(m[0]);
-    const scenes=arr.filter(x=>x&&(x.dialogue||x.text||x.description||x.narration)).slice(0,8).map((x,i)=>({
+    const scenes=arr.filter(x=>x&&(x.dialogue||x.text||x.description||x.narration)).slice(0,count).map((x,i)=>({
       title:correctTitle(x.title||''),text:correctBengali(x.description||x.text||x.dialogue||x.narration||''),
       narration:correctBengali(x.narration||''),dialogue:correctBengali(x.dialogue||x.text||''),
       location:String(x.location||''),speaker:String(x.speaker||x.character||''),
@@ -543,7 +576,7 @@ export function characterCandidates(description,count=4){
   return Array.from({length:Math.min(8,Math.max(2,count))},(_,i)=>({
     no:i+1,kind:'character',style:VILLAGE_STYLE.id,
     prompt:`${desc}, ${MUSLIM_RULE}, ${looks[i%looks.length]}, original changed character, variation ${i+1}`,
-    url:imageUrl(`${desc}, ${MUSLIM_RULE}, ${looks[i%looks.length]}, original changed character, variation ${i+1}`,768,1024),
+    url:imageUrl(`${desc}, ${MUSLIM_RULE}, ${looks[i%looks.length]}, original changed character, variation ${i+1}`,512,683),
   }));
 }
 export function backgroundCandidates(description,count=4){
@@ -554,7 +587,7 @@ export function backgroundCandidates(description,count=4){
     const what=generic?loc.en:desc+', '+loc.en;
     const prompt=`${what}, ${VILLAGE_STYLE.background_en}, original changed background, variation ${i+1}`;
     return {no:i+1,kind:'background',style:VILLAGE_STYLE.id,
-      name_bn:loc.name_bn,prompt,url:imageUrl(prompt,1280,720)};
+      name_bn:loc.name_bn,prompt,url:imageUrl(prompt,854,480)};
   });
 }
 export const isCharacterRequest=q=>/ক্যারেক্টার\s*(বানাও|তৈরি|দাও|বাছাই|পছন্দ)|character\s*(make|create|propose)/i.test(q||'');
