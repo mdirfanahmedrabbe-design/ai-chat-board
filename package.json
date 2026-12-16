@@ -15,5 +15,5 @@
     "preview": "vite preview"
   },
   "type": "module",
-  "version": "3.9.1"
+  "version": "4.0.1"
 }
