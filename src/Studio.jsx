@@ -4,6 +4,7 @@
 // Mobile-first (3GB phone): lazy-loaded, drawn backgrounds by default,
 // AI images only on demand, chunked export via studio.js engine.
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {friendlyErrorBn} from './clean.js';
 import {CHARACTERS,VOICE_PRESETS,VILLAGE_STYLE,drawStudioFrame,
   loadStudioImage,renderScenesVideo,makeVoice,characterCandidates,
   villageStoryboardPrompt,parseStoryboard,scenesFromText,
@@ -14,6 +15,7 @@ import {ACTIONS,TRANSITIONS,CAMERAS,MUSIC,SFX,BACKGROUNDS,ASPECTS,
   applyStudioCommand} from './studioProject.js';
 import {imageUrl,saveDownload} from './media.js';
 import {askRaw} from './ai.js';
+import {loadLibrary} from './rig.js';
 import {createCancelToken,isCancelled} from './pipeline.js';
 
 const bn=n=>Number(n).toLocaleString('bn-BD');
@@ -148,7 +150,7 @@ export default function Studio({command,onProjectsChange}){
       update(applyMinutesTarget({...proj,scenes},proj.targetMinutes));
       setSel(0);setTab('scene');
       setMsg('✅ '+bn(scenes.length)+'টা দৃশ্য তৈরি — টাইমলাইনে দেখুন, বদলাতে পারবেন');
-    }catch(e){setMsg('⚠️ '+e.message)}
+    }catch(e){setMsg('⚠️ '+friendlyErrorBn(e))}
     finally{setBusy('')}
   };
 
@@ -166,7 +168,7 @@ export default function Studio({command,onProjectsChange}){
       setMsg('✅ ভিডিও তৈরি ('+bn(r.actualSeconds)+' সেকেন্ড, '+
         r.ext.toUpperCase()+') — '+r.qa.report_bn+' নিচে দেখুন ও ডাউনলোড করুন');
     }catch(e){
-      setMsg(isCancelled(e)?'⏹ ভিডিও বানানো থামানো হয়েছে':'⚠️ '+e.message);
+      setMsg(isCancelled(e)?'⏹ ভিডিও বানানো থামানো হয়েছে':'⚠️ '+friendlyErrorBn(e));
     }finally{setBusy('');setProgress('');cancelRef.current=null}
   };
 
@@ -180,7 +182,7 @@ export default function Studio({command,onProjectsChange}){
       const v=await makeVoice(text,preset,{timeoutMs:30000});
       if(v.url){const a=new Audio(v.url);a.play().catch(()=>{})}
       setMsg('🎙 '+v.by);
-    }catch(e){setMsg('⚠️ '+e.message)}
+    }catch(e){setMsg('⚠️ '+friendlyErrorBn(e))}
     finally{setBusy('')}
   };
   const previewMusic=()=>{
@@ -273,12 +275,19 @@ export default function Studio({command,onProjectsChange}){
           <input type="file" accept="image/*" hidden onChange={async e=>{
             const f=e.target.files?.[0];if(!f)return;
             try{updateScene({bgImg:await fileToDataUrl(f)})}
-            catch(err){setMsg('⚠️ '+err.message)}e.target.value=''}}/>
+            catch(err){setMsg('⚠️ '+friendlyErrorBn(err))}e.target.value=''}}/>
         </label>
       </div>
-      <h3>🎭 ক্যারেক্টার (প্রথমজন বদলাবে)</h3>
+      <h3>🎭 ক্যারেক্টার (প্রথমজন বদলাবে) — লাইব্রেরি আগে</h3>
       <div className="candgrid" style={{gridTemplateColumns:'repeat(5,1fr)'}}>
-        {CHARACTERS.map(c=><button key={c.id} className="cand"
+        {[...loadLibrary()].sort((a,b)=>
+          (b.rig?.uploaded?1:0)-(a.rig?.uploaded?1:0))
+          .filter(c=>c.img).slice(0,15).map(c=><button key={c.id} className="cand"
+          onClick={()=>updateChar(0,{name:c.name,img:''})}>
+          <img src={c.img} alt={c.name}/>
+          <span>{c.rig?.uploaded?'📤 ':''}{c.name}</span></button>)}
+        {CHARACTERS.filter(c=>!loadLibrary().some(x=>x.name===c.name))
+          .map(c=><button key={c.id} className="cand"
           onClick={()=>updateChar(0,{name:c.name,img:''})}>
           <img src={c.img} alt={c.name}/><span>{c.name}</span></button>)}
       </div>
@@ -293,7 +302,7 @@ export default function Studio({command,onProjectsChange}){
           <input type="file" accept="image/*" hidden onChange={async e=>{
             const f=e.target.files?.[0];if(!f)return;
             try{updateChar(0,{img:await fileToDataUrl(f)})}
-            catch(err){setMsg('⚠️ '+err.message)}e.target.value=''}}/>
+            catch(err){setMsg('⚠️ '+friendlyErrorBn(err))}e.target.value=''}}/>
         </label>
       </div>
       <h3>🎵 গান ও শব্দ</h3>
@@ -352,7 +361,9 @@ export default function Studio({command,onProjectsChange}){
         <div className="row">
           <select className="grow" value={c.name}
             onChange={e=>updateChar(j,{name:e.target.value,img:''})}>
-            {CHARACTERS.map(x=><option key={x.id} value={x.name}>{x.name}</option>)}
+            {[...new Set([...loadLibrary().map(x=>x.name),
+              ...CHARACTERS.map(x=>x.name),c.name])]
+              .map(n=><option key={n} value={n}>{n}</option>)}
           </select>
           <select className="grow" value={c.action}
             onChange={e=>updateChar(j,{action:e.target.value})}>

@@ -3,6 +3,7 @@
 // uploaded), auto-rig estimates joints, splits head/body/arms/legs with
 // pivots, animates walk/talk/wave/sit/run/eat. ALL characters are saved
 // permanently (local + cloud memory, tombstones) and reused in videos.
+import {drawGlbPoints,PART_IDS} from './uploadChar.js';
 export const LIB_KEY='acb.characters.library.v1';
 export const LIB_DELETED_KEY='acb.characters.deleted.v1';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -126,7 +127,7 @@ export function reprocessCharacter(c){
 }
 export function loadLibrary(){
   const v=read(LIB_KEY,[]); const del=new Set(loadDeleted());
-  const list=(Array.isArray(v)?v:[]).filter(c=>c&&c.id&&c.img&&!del.has(c.id));
+  const list=(Array.isArray(v)?v:[]).filter(c=>c&&c.id&&(c.img||c.rig?.partImages||c.rig?.glb)&&!del.has(c.id));
   const fixed=list.map(reprocessCharacter); // v4.7: old white-box rigs auto-fixed
   if(fixed.some((c,i)=>c!==list[i]))write(LIB_KEY,fixed.slice(0,60));
   return fixed;
@@ -176,15 +177,51 @@ export function touchCharacter(id){
 }
 // Cloud: keep payload light — URL images always, data: only if small.
 export function cloudCharacters(list){
-  return (list||[]).slice(0,40).map(c=>({...c,
-    img:c.img&&c.img.startsWith('data:')&&c.img.length>180000?'':c.img}))
-    .filter(c=>c.img);
+  return (list||[]).slice(0,40).map(c=>{
+    const parts=c.rig?.partImages;
+    const partsSize=parts?Object.values(parts)
+      .reduce((a,p)=>a+(p.img?.length||0),0):0;
+    // uploaded rigged characters: parts ARE the character — keep them
+    // in cloud when the whole payload stays light (<800KB of data URLs)
+    if(parts&&partsSize<800000)
+      return {...c,img:c.img&&c.img.length>260000?'':c.img};
+    const glb=c.rig?.glb;
+    if(glb){ // GLB preview points are small; thumbnail may be dropped
+      const slim={...c,img:c.img&&c.img.length>260000?'':c.img};
+      return slim.img?slim:{...slim,img:c.img};
+    }
+    return {...c,
+      img:c.img&&c.img.startsWith('data:')&&c.img.length>180000?'':c.img};
+  }).filter(c=>c.img||c.rig?.partImages||c.rig?.glb);
+}
+// v4.8: videos use the LIBRARY first (user uploads his rigging
+// character; agent creation is optional/secondary). Exact name ->
+// uploaded pool (deterministic per story name) -> built-in kind match
+// -> any saved. AI creation only when the library is empty.
+export function pickLibraryCharacter(name,list=loadLibrary()){
+  const chars=(list||[]).filter(c=>c&&c.img);
+  if(!chars.length)return null;
+  const exact=findCharacter(name);
+  if(exact&&chars.some(c=>c.id===exact.id))return exact;
+  const uploaded=chars.filter(c=>c.source==='upload'||c.rig?.uploaded);
+  const hash=Math.abs([...String(name||'রফিক')]
+    .reduce((a,ch)=>a+ch.charCodeAt(0),0));
+  if(uploaded.length)return uploaded[hash%uploaded.length];
+  const kind=kindOf(name);
+  return chars.find(c=>(c.kind||kindOf(c.name))===kind)||chars[hash%chars.length];
+}
+// Drag-edited joints / part positions persist (local + cloud via sync).
+export function updateCharacterRig(id,rig){
+  const list=loadLibrary();const c=list.find(x=>x.id===id);
+  if(!c||!rig)return null;
+  c.rig=rig;c.updatedAt=new Date().toISOString();
+  saveLibrary(list);return c;
 }
 export function mergeCharacters(local,cloud,deleted=[]){
   const del=new Set([...(deleted||[]),...loadDeleted()]);
   const byId=new Map();
   for(const c of [...(cloud||[]),...(local||[])]){
-    if(!c?.id||!c.img||del.has(c.id))continue;
+    if(!c?.id||(!c.img&&!c.rig?.partImages&&!c.rig?.glb)||del.has(c.id))continue;
     const prev=byId.get(c.id);
     if(!prev||String(c.updatedAt||'')>=String(prev.updatedAt||''))
       byId.set(c.id,{...prev,...c,uses:Math.max(prev?.uses||0,c.uses||0)});
@@ -541,9 +578,43 @@ export function analyzeImageElement(img){
 // background removal did not validate, the whole image sways gently —
 // white rectangular parts are impossible by construction.
 // x=centre, ground=feet y, h=height px.
+// Uploaded part images (v4.8): cache + preload so video frames never
+// miss a part while its data URL is still decoding.
+const partImgCache=new Map();
+export function partImageEl(url){
+  if(!url)return null;
+  let el=partImgCache.get(url);
+  if(!el){el=new Image();el.crossOrigin='anonymous';el.src=url;
+    partImgCache.set(url,el)}
+  return el.complete&&el.naturalWidth?el:null;
+}
+export async function preloadRigParts(rig){
+  const urls=Object.values(rig?.partImages||{}).map(p=>p.img).filter(Boolean);
+  await Promise.all(urls.map(url=>new Promise(res=>{
+    const el=partImageEl(url);
+    if(el)return res();
+    const raw=partImgCache.get(url);
+    if(!raw)return res();
+    raw.addEventListener('load',res,{once:true});
+    raw.addEventListener('error',res,{once:true});
+    setTimeout(res,8000);
+  })));
+}
 export function drawRiggedCharacter(ctx,img,rig,{x,ground,h,t=0,
   action='talk',talking=false,flip=false,beat=null}={}){
-  if(!img||!rig?.parts)return false;
+  if(!rig?.parts&&!rig?.partImages&&!rig?.glb)return false;
+  // GLB uploaded character: rotating 3D preview points/wireframe.
+  if(rig.glb?.points?.length){
+    const pose=poseFor(action,t,{talking,beat});
+    ctx.save();
+    if(flip){ctx.translate(x*2,0);ctx.scale(-1,1)}
+    drawGlbPoints(ctx,rig.glb,{x,ground:ground-(pose.jumpY||0)*h,
+      h:h*(1-pose.crouch*0.4),t});
+    drawActionEffects(ctx,{x,ground,h,t,pose});
+    ctx.restore();
+    return true;
+  }
+  if(!img)return false;
   const src=prepareRigImage(img,rig);
   const iw=src.width||img.width,ih=src.height||img.height;
   if(!iw||!ih)return false;
@@ -554,6 +625,42 @@ export function drawRiggedCharacter(ctx,img,rig,{x,ground,h,t=0,
   if(flip){ctx.translate(x*2,0);ctx.scale(-1,1)}
   ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();
   ctx.ellipse(x,ground+h*0.015,h*0.24,h*0.035,0,0,7);ctx.fill();
+  if(rig.partImages){
+    // Uploaded rigging character: each saved part rotates around its
+    // (drag-editable) pivot with the same pose actions.
+    const angles={legL:pose.legL,legR:pose.legR,armL:pose.armL,
+      armR:pose.armR,torso:Math.sin(t*2)*0.015+(pose.torsoLean||0),
+      head:pose.headTilt+(pose.torsoLean||0)*0.4,mouth:pose.headTilt};
+    let drew=0;
+    for(const id of PART_IDS){
+      const part=rig.partImages[id];if(!part)continue;
+      const el=partImageEl(part.img);if(!el)continue;
+      const lift=id==='legL'?pose.legLiftL:id==='legR'?pose.legLiftR:0;
+      ctx.save();
+      ctx.translate(px(part.pivot.x),py(part.pivot.y));
+      ctx.rotate((angles[id]||0)+((part.rotation||0)*Math.PI/180));
+      if(id==='head'&&pose.headTurn)
+        ctx.transform(1-Math.abs(pose.headTurn)*0.38,0,pose.headTurn*0.10,1,
+          pose.headTurn*w*0.045,0);
+      if(id==='torso')ctx.scale(1+pose.breath*0.022,1+pose.breath*0.012);
+      if(id==='mouth')ctx.scale(1,0.35+pose.mouthOpen*0.9);
+      ctx.translate(-px(part.pivot.x),-py(part.pivot.y));
+      ctx.drawImage(el,px(part.x),py(part.y)-(lift||0)*h,
+        part.w*w,part.h*h*(1-pose.crouch*0.4));
+      ctx.restore();drew++;
+    }
+    if(drew){
+      if(pose.blink&&!rig.partImages.mouth){
+        ctx.fillStyle='#f2c79b';
+        for(const e of [rig.eyeL,rig.eyeR].filter(Boolean))
+          ctx.fillRect(px(e.x)-h*0.022,py(e.y)-h*0.012,h*0.044,h*0.024);
+      }
+      drawActionEffects(ctx,{x,ground,h,t,pose});
+      ctx.restore();
+      return true;
+    }
+    // parts still decoding -> whole-image fallback below this frame
+  }
   if(!src._ok||!src._parts){
     // FALLBACK: whole image, gentle sway/breathing, rounded clip.
     ctx.translate(x,ground);ctx.rotate(Math.sin(t*1.9)*0.018);

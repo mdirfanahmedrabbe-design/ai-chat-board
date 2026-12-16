@@ -9,7 +9,8 @@
 //   device speechSynthesis fallback), many style presets.
 import {imageUrl} from './media.js';
 import {autoRig,makeCharacter,saveCharacter,findCharacter,touchCharacter,
-  analyzeImageElement,drawRiggedCharacter,prepareRigImage,
+  analyzeImageElement,drawRiggedCharacter,prepareRigImage,loadLibrary,
+  pickLibraryCharacter,preloadRigParts,
   processedCharacterDataUrl,reprocessCharacter} from './rig.js';
 export {autoRig,makeCharacter,saveCharacter,findCharacter,loadLibrary,
   drawRiggedCharacter,poseFor,drawActionEffects,RIG_REPORT_BN} from './rig.js';
@@ -780,18 +781,28 @@ export function characterDesignPrompt(name,referenceStyle=null){
 export async function designCharacter(name,{timeoutMs=25000,onProgress,referenceStyle=null}={}){
   const key=String(name||'রফিক')+'|'+(referenceStyle?.signature||'village-default');
   if(charCache.has(key))return charCache.get(key);
-  // v4.5: saved rigged character first — same character in every video
+  // v4.8: LIBRARY FIRST — user uploads his own rigging character;
+  // agent creation is optional/secondary and only runs when the
+  // library is completely empty. Exact name -> uploaded pool ->
+  // built-in kind match.
   const savedChar=findCharacter(name,referenceStyle?.signature||'')||
-    findCharacter(name);
-  if(savedChar?.img){
-    const img=await loadImg(savedChar.img,10000);
-    if(img){img._rig=reprocessCharacter(savedChar).rig||autoRig({name});
-      img._character=savedChar;prepareRigImage(img,img._rig);
+    findCharacter(name)||pickLibraryCharacter(name,loadLibrary());
+  if(savedChar?.img||savedChar?.rig?.partImages||savedChar?.rig?.glb){
+    const src=savedChar.img||
+      Object.values(savedChar.rig?.partImages||{})[0]?.img;
+    const img=src?await loadImg(src,10000):null;
+    if(img||savedChar.rig?.glb){
+      const el=img||{width:360,height:480};
+      el._rig=reprocessCharacter(savedChar).rig||autoRig({name});
+      el._character=savedChar;
+      await preloadRigParts(el._rig);
+      if(img)prepareRigImage(img,el._rig);
       touchCharacter(savedChar.id);
-      charCache.set(key,img);
-      onProgress?.('🎭 লাইব্রেরির সেভ করা ক্যারেক্টার "'+savedChar.name+
-        '" ব্যবহার হচ্ছে (অটো-রিগ করা)');
-      return img}
+      charCache.set(key,el);
+      onProgress?.('🎭 লাইব্রেরির ক্যারেক্টার "'+savedChar.name+
+        '" ব্যবহার হচ্ছে ('+(savedChar.rig?.uploaded
+          ?'আপনার আপলোড করা rigging ক্যারেক্টার':'সেভ করা ক্যারেক্টার')+')');
+      return el}
   }
   try{
     const saved=JSON.parse(localStorage.getItem('acb.characters.v2')||'{}');
@@ -842,7 +853,7 @@ export function qaVideo({targetSeconds,actualSeconds,scenesRendered,sceneCount,
       ?'🔍 QA এজেন্ট: সমস্যা পেয়েছি — '+problems.join('; ')+'। '
       :'🔍 QA এজেন্ট: যাচাই ঠিক আছে — দৈর্ঘ্য '+actualSeconds+' সেকেন্ড, '+
        scenesRendered+'/'+sceneCount+' দৃশ্য, ক্যারেক্টার '+
-       (characterSource==='ai'?'এজেন্টের বানানো অটো-রিগ (লাইব্রেরিতে সেভ)':'আঁকা')+
+       (characterSource==='upload'?'আপনার আপলোড করা rigging ক্যারেক্টার (লাইব্রেরি থেকে)':characterSource==='library'?'লাইব্রেরির সেভ করা ক্যারেক্টার':characterSource==='ai'?'এজেন্টের বানানো অটো-রিগ (লাইব্রেরিতে সেভ)':'আঁকা')+
        (bgRejected?', '+bgRejected+'টা খারাপ ব্যাকগ্রাউন্ড বাতিল করা হয়েছে':'')+'। ')+
        (frameQa?frameQa.report_bn:'')};
 }
@@ -948,11 +959,15 @@ async function renderScenesVideoOnce(scenes,{aspect='16:9',voiceover=true,preset
         if(designed[s.character||'রফিক']){s._designedMain=designed[s.character||'রফিক'];anyAi=true}
         if(designed[s.listener||'সুমি'])s._designedListener=designed[s.listener||'সুমি'];
       }
-      characterSource=anyAi?'ai':'puppet';
+      const srcs=Object.values(designed).filter(Boolean)
+        .map(im=>im._character?.source);
+      characterSource=!anyAi?'puppet'
+        :srcs.includes('upload')?'upload'
+        :srcs.length?'library':'ai';
       onProgress?.(anyAi
-        ?'🎭 ক্যারেক্টার ডিজাইনার এজেন্ট ক্যারেক্টার বানিয়েছে, অ্যানিমেটর এজেন্ট নড়াচড়া বসাচ্ছে…'
+        ?'🎭 লাইব্রেরির ক্যারেক্টার দিয়ে অ্যানিমেটর এজেন্ট নড়াচড়া বসাচ্ছে…'
         :'🎭 আঁকা ক্যারেক্টার দিয়ে বানাচ্ছি');
-    }else characterSource='ai';
+    }else characterSource='library';
     for(let b=0;b<list.length;b+=BATCH){
       const batch=list.slice(b,b+BATCH);
       onProgress?.(`🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে… (দৃশ্য ${b+1}–${b+batch.length}/${list.length})`);
@@ -977,6 +992,8 @@ async function renderScenesVideoOnce(scenes,{aspect='16:9',voiceover=true,preset
             if(!src)return null;
             const im=await loadImgBlob(src,TIMEOUTS.imageScene);
             if(im){im._rig=saved?.rig||autoRig({name:c.name});
+              im._character=saved||null;
+              await preloadRigParts(im._rig);
               if(saved)touchCharacter(saved.id)}
             return im;
           }));
