@@ -1,1 +1,8 @@
-{"version":"3.4.0","versionCode":7,"apkUrl":"https://muse.ai/files/1436121959575322/2490550141539679/0w0ohnkf4idaawgbmpq3po77/ai-chat-board-v3.4.apk","notes_bn":"ভিডিও এডিটিং, ভয়েস, ৫০০ এজেন্ট","releasedAt":"2026-12-16","package":"com.hafijur.aichatboard"}
+{
+  "version": "3.6.0",
+  "versionCode": 9,
+  "apkUrl": "https://muse.ai/files/1436121959575322/2231069171181447/u1lqvqz2qjax14v11xavjezl/ai-chat-board-v3.6.apk",
+  "notes_bn": "GitHub + Composio দুটাই যুক্ত: Gmail/Drive/Sheets/Calendar/Slack/Notion/YouTube সহ ১,৫০০+ অ্যাপ একবার Connect করলেই ৫০০ এজেন্ট ভেতরে গিয়ে কাজ করবে। পাঠানো/মোছার কাজে আগে নিশ্চিত অনুমতি।",
+  "releasedAt": "2026-12-16",
+  "package": "com.hafijur.aichatboard"
+}
