@@ -1,10 +1,25 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {FREE_MODELS,KEY_PROVIDERS,ask,askRaw,askVision,maskKey,BASE_SYSTEM} from './ai.js';
+import {FREE_MODELS,KEY_PROVIDERS,SERVER_PROVIDERS,serverProviders,ask,askRaw,askVision,maskKey,BASE_SYSTEM} from './ai.js';
 import {processFile} from './files.js';
-import {loadMemory,saveMemory,addNote,learnFromText,memoryPrompt,searchNotes,exportMemory,importMemory,notesFromSummary} from './memory.js';
+import {loadMemory,saveMemory,addNote,deleteNote,learnFromText,memoryPrompt,searchNotes,exportMemory,importMemory,notesFromSummary} from './memory.js';
+import {fetchCloudMemory,pushCloudMemory,deleteCloudMemory,mergeCloud} from './cloud.js';
+import {APP_VERSION,checkUpdate} from './update.js';
+import {diagnostics,selfCheckPrompt,parseSuggestions,upgradeGoal,SELF_REPO} from './upgrade.js';
+import {EXPERTS,CATEGORIES,pickExpert,pickTeam,MODEL_PREFS} from './experts.js';
+import {runTeam} from './team.js';
 import {runAgent,DEFAULT_RULES} from './agent.js';
 import {testToken,testServer} from './github.js';
+import {composioStatus} from './composio.js';
 import {imageUrl,isImageRequest,extractMedia} from './media.js';
+import {extractUrls,classifyUrl,openLink,linkContext,linkQuestion} from './link.js';
+import {calc,isCalcRequest,qrUrl,isQrRequest,genPassword,isPasswordRequest,
+  palette,randomBaseColor,isPaletteRequest,translateFree,isTranslateRequest} from './tools.js';
+const Tools=React.lazy(()=>import('./Tools.jsx'));
+const Training=React.lazy(()=>import('./Training.jsx'));
+const Composio=React.lazy(()=>import('./Composio.jsx'));
+import {makeVoice,pickVoicePreset,voiceTextFrom,isVoiceRequest,VOICE_PRESETS,
+  renderScenesVideo,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
+  isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest} from './studio.js';
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 export default function App(){
   const [chats,setChats]=useState(()=>load('acb.chats',[]));
@@ -12,11 +27,13 @@ export default function App(){
   const [input,setInput]=useState(''); const [busy,setBusy]=useState(false);
   const [choice,setChoice]=useState(()=>load('acb.choice','auto'));
   const [keys,setKeys]=useState(()=>load('acb.keys',{}));
-  const [status,setStatus]=useState({});
+  const [status,setStatus]=useState({}); const [srv,setSrv]=useState([]);
+  useEffect(()=>{serverProviders().then(setSrv)},[]);
   const [view,setView]=useState('chat'); const [copied,setCopied]=useState('');
   const [ghToken,setGhToken]=useState(()=>load('acb.ghtoken',''));
   const [rules,setRules]=useState(()=>load('acb.rules',DEFAULT_RULES));
   const [ghMsg,setGhMsg]=useState('');
+  const [compMsg,setCompMsg]=useState('');
   const [goal,setGoal]=useState(''); const [repo,setRepo]=useState(()=>load('acb.repo','mdirfanahmedrabbe-design/My-would-'));
   const [agentLog,setAgentLog]=useState(()=>load('acb.agentlog',[]));
   const [agentBusy,setAgentBusy]=useState(false); const stopRef=useRef(false);
@@ -24,6 +41,23 @@ export default function App(){
   const [tasks,setTasks]=useState(()=>load('acb.tasks',[]));
   const [memQ,setMemQ]=useState(''); const [memMsg,setMemMsg]=useState('');
   const [attach,setAttach]=useState(null); const [fullImg,setFullImg]=useState('');
+  const [cloudMsg,setCloudMsg]=useState(''); const cloudReady=useRef(false);
+  const [update,setUpdate]=useState(null); const [updateMsg,setUpdateMsg]=useState('');
+  const [upgrade,setUpgrade]=useState(()=>load('acb.upgrade',{auto:true,lastCheck:'',suggestions:[],log:[]}));
+  const [upgradeBusy,setUpgradeBusy]=useState(false);
+  const [busyLabel,setBusyLabel]=useState('AI লিখছে…');
+  const [teamQ,setTeamQ]=useState(''); const [teamResult,setTeamResult]=useState('');
+  const [workMode,setWorkMode]=useState(()=>load('acb.workmode','github'));
+  const [charLib,setCharLib]=useState(()=>load('acb.charlib',[]));
+  const [bgLib,setBgLib]=useState(()=>load('acb.bglib',[]));
+  const [pendingVideo,setPendingVideo]=useState('');
+  const [trainingLog,setTrainingLog]=useState(()=>load('acb.training',[]));
+  useEffect(()=>{localStorage.setItem('acb.training',JSON.stringify(trainingLog.slice(0,50)))},[trainingLog]);
+  useEffect(()=>{localStorage.setItem('acb.charlib',JSON.stringify(charLib))},[charLib]);
+  useEffect(()=>{localStorage.setItem('acb.bglib',JSON.stringify(bgLib))},[bgLib]);
+  useEffect(()=>{localStorage.setItem('acb.workmode',JSON.stringify(workMode))},[workMode]);
+  useEffect(()=>{localStorage.setItem('acb.upgrade',JSON.stringify(upgrade))},[upgrade]);
+  const upLog=text=>setUpgrade(u=>({...u,log:[{at:new Date().toISOString(),text},...(u.log||[])].slice(0,40)}));
   const endRef=useRef(null);
   useEffect(()=>{localStorage.setItem('acb.chats',JSON.stringify(chats))},[chats]);
   useEffect(()=>{localStorage.setItem('acb.active',JSON.stringify(active))},[active]);
@@ -40,6 +74,50 @@ export default function App(){
     for(const c of chats)for(const msg of c.msgs||[])if(msg.role==='user')m=learnFromText(m,msg.content,'আগের চ্যাট');
     setMemory(m);}},[]);
   useEffect(()=>{endRef.current?.scrollIntoView({behavior:'smooth'})},[chats,busy]);
+  // v3.3 cloud memory: restore+merge on open (fresh install / chat deleted /
+  // app updated — memory comes back), then sync changes back to cloud.
+  async function cloudRestore(manual=false){
+    try{
+      const cloud=await fetchCloudMemory();
+      const merged=mergeCloud({memory,rules,chats,tasks},cloud);
+      if(merged){
+        setMemory(merged.memory); setRules(merged.rules);
+        if(merged.tasks.length)setTasks(merged.tasks);
+        setCloudMsg('☁️ ক্লাউড মেমোরি মিলিয়ে নেওয়া হয়েছে — মোট '+merged.memory.notes.length+' বিষয় মনে আছে');
+      }else if(manual)setCloudMsg('☁️ ক্লাউডে এখনো মেমোরি নেই — এখনই পাঠানো হচ্ছে');
+      cloudReady.current=true;
+      return merged;
+    }catch(e){
+      setCloudMsg('☁️ ক্লাউড মেমোরি এখনো চালু হয়নি ('+e.message+') — ফোনের মেমোরি ঠিক আছে');
+      return null;
+    }
+  }
+  async function cloudPush(manual=false){
+    try{
+      const saved=await pushCloudMemory({memory,rules,chats,tasks});
+      if(saved?.notes)setMemory(m=>{
+        const merged=mergeCloud({memory:m,rules,chats,tasks},saved)?.memory;
+        if(!merged)return m;
+        const sig=x=>x.notes.map(n=>n.text).join('|')+'#'+(x.deleted||[]).join('|');
+        return sig(merged)===sig(m)?m:merged;});
+      setCloudMsg('☁️ ক্লাউডে সেভ হয়েছে '+new Date().toLocaleTimeString('bn-BD')+' — চ্যাট মুছলেও/আপডেট করলেও মনে থাকবে');
+      return true;
+    }catch(e){ if(manual)setCloudMsg('☁️ ক্লাউডে সেভ হয়নি: '+e.message); return false; }
+  }
+  useEffect(()=>{cloudRestore().then(()=>cloudPush())},[]);
+  const syncTimer=useRef(null);
+  useEffect(()=>{
+    if(!cloudReady.current)return;
+    clearTimeout(syncTimer.current);
+    syncTimer.current=setTimeout(()=>cloudPush(),3000);
+  },[memory,rules,tasks]);
+  // in-app update check on open
+  useEffect(()=>{checkUpdate().then(u=>{if(u.newer)setUpdate(u)}).catch(()=>{})},[]);
+  // daily self-check (once a day on open)
+  useEffect(()=>{
+    const today=new Date().toDateString();
+    if(upgrade.lastCheck!==today)setTimeout(()=>selfCheck(true),4000);
+  },[]);
   // back button: view history
   useEffect(()=>{history.pushState({view},'');const f=e=>setView(e.state?.view||'chat');addEventListener('popstate',f);return()=>removeEventListener('popstate',f)},[view]);
   const chat=chats.find(c=>c.id===active);
@@ -53,6 +131,149 @@ export default function App(){
     }catch{}
   }
   function newChat(){summarizeToMemory(chat);const c={id:Date.now()+'',title:'নতুন চ্যাট',msgs:[]};setChats([c,...chats]);setActive(c.id);setView('chat')}
+  const pushDone=(c,msg)=>setChats(prev=>{const cur=prev.find(x=>x.id===c.id)||c;
+    const done={...cur,msgs:[...cur.msgs,msg]};
+    return [done,...prev.filter(x=>x.id!==c.id)]});
+  async function doVoice(c,q){
+    const preset=pickVoicePreset(q); const text=voiceTextFrom(q);
+    setBusyLabel('🎙 '+preset.label+' তৈরি হচ্ছে…');
+    const v=await makeVoice(text,preset);
+    pushDone(c,{role:'assistant',content:'🎙 ভয়েস তৈরি হয়েছে ('+preset.label+')। নিচে শুনুন'+(v.downloadable?', ডাউনলোডও করা যাবে।':''),audio:v.url,by:v.by,expert:'🎨 অডিও ও ভয়েস শিল্পী'});
+  }
+  async function doMakeVideo(c,q){
+    const preset=pickVoicePreset(q);
+    setBusyLabel('🎬 ভিডিওর দৃশ্য সাজানো হচ্ছে…');
+    let scenes=scenesFromText(q);
+    try{ // AI storyboard upgrade (falls back to local split)
+      const {text}=await askRaw([{role:'user',content:'এই লেখা থেকে কার্টুন ভিডিওর storyboard JSON তালিকা দাও। প্রতিটা দৃশ্য: {"title":"","description":"","dialogue":"বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","action":"হাঁটে/কথা বলে"}। সর্বোচ্চ 6 দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q}],
+        {choice,keys,system:'তুমি ভিডিও এডিটিং বিশেষজ্ঞ। শুধু JSON তালিকা দাও। সব ক্যারেক্টার মুসলিম: মেয়েরা হিজাব, ছেলেরা পাঞ্জাবি-টুপি।'});
+      scenes=parseStoryboard(text,scenes).map((sc,i)=>({...sc,
+        bgPrompt:'beautiful Bangladesh village cartoon background, '+(sc.text||sc.dialogue).slice(0,70)}));
+    }catch{}
+    const aspect=/9:16|খাড়া|reels|শর্টস/i.test(q)?'9:16':/1:1|বর্গ/i.test(q)?'1:1':'16:9';
+    if(charLib[0])scenes=scenes.map(sc=>({...sc,characterImg:charLib[0].url,character:charLib[0].name}));
+    if(bgLib[0])scenes=scenes.map(sc=>({...sc,bgImg:bgLib[0].url}));
+    const r=await renderScenesVideo(scenes,{aspect,preset,onProgress:setBusyLabel});
+    pushDone(c,{role:'assistant',content:'🎬 ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য, ভয়েস+সাবটাইটেলসহ)। নিচে দেখুন ও ডাউনলোড করুন।',video:r.url,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
+  }
+  async function doEditVideo(c,q,att){
+    if(!att?.file)throw new Error('আগে 📎 দিয়ে ভিডিও আপলোড করুন, তারপর বলুন কী এডিট করব');
+    const edit=parseEdit(q,att.duration||0);
+    setBusyLabel('✂️ ভিডিও এডিট শুরু হচ্ছে…');
+    const r=await editVideoFile(att.file,edit,{onProgress:setBusyLabel});
+    const bits=[edit.start||edit.end?`কাটা: ${edit.start}–${edit.end||'শেষ'} সেকেন্ড`:'',
+      edit.speed!==1?'স্পিড: '+edit.speed+'x':'',edit.aspect,
+      edit.subtitle?'সাবটাইটেল বসানো':'',edit.title?'শিরোনাম বসানো':'',edit.mute?'শব্দ বন্ধ':''].filter(Boolean).join(' • ');
+    pushDone(c,{role:'assistant',content:'✂️ এডিট করা ভিডিও তৈরি ('+r.seconds+' সেকেন্ড)। '+bits+'। নিচে দেখুন ও ডাউনলোড করুন।',video:r.url,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
+  }
+  async function doRecreate(c,q,att){
+    if(!att||att.kind!=='video')throw new Error('আগে 📎 দিয়ে কার্টুন ভিডিও আপলোড করুন, তারপর বলুন আবার বানাতে');
+    setBusyLabel('🎞 ভিডিওর দৃশ্য ও সংলাপ বিশ্লেষণ হচ্ছে…');
+    let scenes=null;
+    try{
+      const names=CHARACTERS.map(x=>x.name).join('/');
+      const prompt='এগুলো একটা কার্টুন ভিডিওর ফ্রেম। দৃশ্য অনুযায়ী storyboard JSON তালিকা দাও: [{"title":"","description":"দৃশ্যে কী হচ্ছে","dialogue":"বাংলা সংলাপ (নিজের ভাষায়, হুবহু কপি নয়)","character":"'+names+' থেকে একজন","action":"হাঁটে/কথা বলে"}]। সর্বোচ্চ 6 দৃশ্য। শুধু JSON। '+(q||'');
+      const v=att.images?.length?await askVision(att.images,prompt)
+        :await askRaw([{role:'user',content:prompt+'\nভিডিওর তথ্য: '+att.summary}],{choice,keys,system:'তুমি অ্যানিমেশন বিশেষজ্ঞ। শুধু JSON তালিকা দাও।'});
+      scenes=parseStoryboard(v.text,null);
+    }catch{}
+    if(!scenes)scenes=(att.frames||[1,2,3]).slice(0,6).map((f,i)=>({
+      title:i===0?'🎬 আমার কার্টুন':'',text:'দৃশ্য '+(i+1),dialogue:'চলো, গল্পটা এগিয়ে নিই!',
+      character:CHARACTERS[i%10].name,action:i%2?'হাঁটে':'কথা বলে',hue:190+i*18,seconds:4.5}));
+    const preset=pickVoicePreset(q);
+    const r=await renderScenesVideo(scenes,{preset,onProgress:setBusyLabel});
+    pushDone(c,{role:'assistant',
+      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস+সাবটাইটেল আছে, নিচে দেখুন ও ডাউনলোড করুন।',
+      video:r.url,by:'কার্টুন স্টুডিও',expert:'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ'});
+  }
+  function doPropose(c,q,kind){
+    const desc=q.replace(/ক্যারেক্টার\s*(বানাও|তৈরি করো|দাও|বাছাই)|ব্যাকগ্রাউন্ড\s*(বানাও|তৈরি করো|দাও|বাছাই)|character|background/gi,' ').trim()||(kind==='character'?'একজন মুসলিম কার্টুন ক্যারেক্টার':'বাংলাদেশের গ্রামের দৃশ্য');
+    const cands=kind==='character'?characterCandidates(desc,4):backgroundCandidates(desc,4);
+    pushDone(c,{role:'assistant',
+      content:(kind==='character'?'🎭 ক্যারেক্টারের ৪টা অপশন বানালাম':'🖼 ব্যাকগ্রাউন্ডের ৪টা অপশন বানালাম')+' — পছন্দের নম্বরে চাপ দিন। বাছাই হলে লাইব্রেরিতে সেভ হবে'+(pendingVideo?' এবং সেইটা দিয়ে ভিডিও বানাব।':'।'),
+      candidates:cands,by:'ছবি AI',expert:kind==='character'?'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ':'🎨 গ্রাফিক ডিজাইনার'});
+  }
+  async function pickCandidate(cand){
+    const item={url:cand.url,name:(cand.kind==='character'?'আমার ক্যারেক্টার ':'আমার ব্যাকগ্রাউন্ড ')+cand.no,at:Date.now()};
+    if(cand.kind==='character'){setCharLib(prev=>[item,...prev].slice(0,20));
+      setMemory(m=>addNote(m,'পছন্দের ক্যারেক্টার বাছাই করেছেন (নম্বর '+cand.no+')','পছন্দ','ক্যারেক্টার লাইব্রেরি'));}
+    else{setBgLib(prev=>[item,...prev].slice(0,20));
+      setMemory(m=>addNote(m,'পছন্দের ব্যাকগ্রাউন্ড বাছাই করেছেন (নম্বর '+cand.no+')','পছন্দ','ব্যাকগ্রাউন্ড লাইব্রেরি'));}
+    const c=chat; if(!c)return;
+    pushDone(c,{role:'assistant',content:'✅ নম্বর '+cand.no+' বাছাই হয়েছে, লাইব্রেরিতে সেভ হলো।'+(pendingVideo?' এখন সেইটা দিয়ে ভিডিও বানাচ্ছি…':' এখন বলুন: ভিডিও বানাও: আপনার গল্প'),by:'সিস্টেম'});
+    if(pendingVideo){const q=pendingVideo;setPendingVideo('');setBusy(true);
+      try{await doMakeVideo(c,q)}catch(e){pushDone(c,{role:'assistant',content:'⚠️ '+e.message,by:'সিস্টেম'})}
+      finally{setBusy(false);setBusyLabel('AI লিখছে…')}}
+  }
+  // v3.5 link reader: any link (webpage/YouTube/Facebook/TikTok/Instagram/
+  // image/video/audio/PDF) is opened and seen — text, thumbnail, frames,
+  // transcript — then AI answers from its real content.
+  async function doLink(c,q,urls){
+    const url=urls[0];
+    setBusyLabel('🔗 লিংক খুলে দেখছি…');
+    const r=await openLink(url);
+    const question=linkQuestion(q,url);
+    const card={kind:r.kind,url:r.url,finalUrl:r.finalUrl,title:r.title,
+      author:r.author||'',summary:r.summary,thumbnail:r.thumbnail,embed:r.embed,
+      loginWall:r.loginWall,note_bn:r.note_bn,frames:r.frames||[]};
+    let answer='',by='',ms;
+    const visionImgs=r.kind==='image'?[r.url]
+      :r.frames?.length?r.frames
+      :(!r.text&&!r.transcript&&r.thumbnail?[r.thumbnail]:[]);
+    if(visionImgs.length){
+      try{
+        setBusyLabel('👀 AI দেখে বুঝছে…');
+        const v=await askVision(visionImgs,
+          (r.kind==='video'?'এগুলো লিংকের ভিডিওর ফ্রেম। ':'এটা লিংকের ছবি। ')
+          +question+'\nলিংকের তথ্য: '+r.summary
+          +(r.description?'\nবর্ণনা: '+r.description:''));
+        answer=v.text;by=v.by;ms=v.ms;
+      }catch{/* vision busy/unreachable image: fall back to text answer */}
+    }
+    if(!answer){
+      setBusyLabel('AI লিখছে…');
+      const expert=pickExpert(question);
+      const res=await ask(
+        [{role:'user',content:linkContext(r)+'\n\nব্যবহারকারীর প্রশ্ন: '+question}],
+        {choice:choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice,
+         keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,question)
+           +'\nশুধু লিংকের তথ্য থেকেই উত্তর দাও, বাইরের আন্দাজ নয়। যা পাওয়া যায়নি সৎভাবে জানাও।',
+         onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
+      answer=res.text;by=res.by;ms=res.ms;
+    }
+    if(urls.length>1)answer+='\n\n(আরো '+(urls.length-1)+'টা লিংক ছিল — একটা করে পাঠালে প্রতিটা খুলে দেখব।)';
+    pushDone(c,{role:'assistant',content:answer,by,ms,expert:'🔗 লিংক পাঠক',
+      link:card,image:r.kind==='image'?r.url:'',
+      video:r.videoUrl||'',audio:r.audioUrl||''});
+  }
+  // 🎓 Learn from a tutorial link: open it, distill a lesson, save to
+  // memory (cloud-synced) + training log. Agents use it in later tasks.
+  async function learnFromLink(url){
+    const r=await openLink(url);
+    const {text,by}=await askRaw([{role:'user',content:
+      linkContext(r)+'\n\nএই টিউটোরিয়াল থেকে শেখার মতো মূল শিক্ষা বাংলায় পয়েন্ট আকারে লেখো (সর্বোচ্চ ৮ পয়েন্ট), যাতে পরে কাজে ব্যবহার করা যায়। শুধু পয়েন্টগুলো দাও।'}],
+      {choice,keys,system:'তুমি ট্রেনিং শিক্ষক। টিউটোরিয়াল থেকে কাজের শিক্ষা বের করো।',
+       onStatus:(id,st)=>setStatus(p=>({...p,[id]:st}))});
+    const title=r.title||url;
+    setMemory(m=>addNote(m,'শেখা টিউটোরিয়াল: '+title+' — '+text.replace(/\n+/g,' ').slice(0,500),
+      'শেখা','টিউটোরিয়াল: '+url));
+    setTrainingLog(prev=>[{url,title,summary:text,at:new Date().toISOString()},...prev].slice(0,50));
+    return '🎓 শেখা হয়েছে ('+by+'): '+title+'\n'+text+'\n✅ মেমোরিতে (ক্লাউডসহ) সেভ হয়েছে — পরের কাজে এজেন্টরা এটা ব্যবহার করবে।';
+  }
+  async function summarizeText(text){
+    const {text:out}=await askRaw([{role:'user',content:
+      'এই লেখার সারসংক্ষেপ বাংলায় দাও: প্রথমে ২-৩ লাইনে মূল কথা, তারপর পয়েন্ট আকারে গুরুত্বপূর্ণ তথ্য।\n\n'+String(text).slice(0,12000)}],
+      {choice,keys,system:'তুমি সারসংক্ষেপ বিশেষজ্ঞ। সহজ বাংলায় লেখো।',
+       onStatus:(id,st)=>setStatus(p=>({...p,[id]:st}))});
+    return out;
+  }
+  async function translateFallback(text,from,to){
+    const names={bn:'বাংলা',en:'English',ar:'আরবি',hi:'হিন্দি',ur:'উর্দু'};
+    const {text:out}=await askRaw([{role:'user',content:
+      `এই লেখা ${names[from]||from} থেকে ${names[to]||to} ভাষায় অনুবাদ করো। শুধু অনুবাদটাই দাও:\n\n${text}`}],
+      {choice,keys,system:'তুমি অনুবাদক। শুধু অনুবাদ দাও, ব্যাখ্যা নয়।'});
+    return out;
+  }
   async function send(){
     const q=input.trim(); if((!q&&!attach)||busy)return; setInput(''); setBusy(true); if(q)setMemory(m=>learnFromText(m,q));
     const att=attach; setAttach(null);
@@ -60,6 +281,79 @@ export default function App(){
     const withQ={...c,title:c.msgs.length?c.title:(q||'ছবি').slice(0,40),msgs:[...c.msgs,{role:'user',content:q||'এই ফাইলটা দেখো',image:att?.dataUrl||'',file:att?{name:att.name,summary:att.summary,frames:att.frames||[]}:null}]};
     setChats(prev=>[withQ,...prev.filter(x=>x.id!==c.id)]);
     try{
+      const urls=extractUrls(q);
+      // 🎓 learn from tutorial link
+      if(urls.length&&!att&&/শেখো|শিখে|শেখাও|টিউটোরিয়াল|training|learn/i.test(q)){
+        setBusyLabel('🎓 টিউটোরিয়াল খুলে শিখছি…');
+        const learned=await learnFromLink(urls[0]);
+        pushDone(withQ,{role:'assistant',content:learned,by:'ট্রেনিং',expert:'📚 ট্রেনিং লাইব্রেরি'});
+        return;
+      }
+      // 🧰 tool chat commands
+      if(!att&&isCalcRequest(q)){
+        const expr=q.replace(/^(হিসাব|ক্যালকুলেটর|calc)[:：]?/i,'').replace(/[=？?]$/,'').trim();
+        let out; try{out='🧮 '+expr+' = '+calc(expr).toLocaleString('bn-BD')}
+        catch(e){out='⚠️ '+e.message}
+        pushDone(withQ,{role:'assistant',content:out,by:'ক্যালকুলেটর',expert:'🧰 টুলস'});return;
+      }
+      if(!att&&isQrRequest(q)){
+        const data=q.replace(/qr\s*(বানাও|তৈরি|দাও|কোড)|কিউআর\s*(বানাও|তৈরি|দাও|কোড)?/gi,'').replace(/^[:：]/,'').trim()||urls[0]||'';
+        if(data){pushDone(withQ,{role:'assistant',content:'🔳 QR কোড তৈরি হয়েছে — স্ক্যান করলেই খুলবে।',
+          image:qrUrl(data),by:'QR টুল',expert:'🧰 টুলস'});return}
+      }
+      if(!att&&isPasswordRequest(q)){
+        const pw=genPassword(16);
+        pushDone(withQ,{role:'assistant',content:'🔑 শক্ত পাসওয়ার্ড তৈরি:\n'+pw+'\nনিরাপদ জায়গায় রাখুন, কারো সঙ্গে ভাগ করবেন না।',
+          by:'পাসওয়ার্ড টুল',expert:'🧰 টুলস'});return;
+      }
+      if(!att&&isPaletteRequest(q)){
+        const hex=(q.match(/#[0-9a-f]{6}/i)||[])[0]||randomBaseColor();
+        pushDone(withQ,{role:'assistant',content:'🎨 রঙের প্যালেট ('+hex+' থেকে):\n'+palette(hex).join('  '),
+          by:'প্যালেট টুল',expert:'🧰 টুলস'});return;
+      }
+      if(!att&&isTranslateRequest(q)&&q.length>12){
+        const to=/ইংরেজি|english/i.test(q)?'en':/আরবি|arabic/i.test(q)?'ar':/হিন্দি|hindi/i.test(q)?'hi':'bn';
+        const from=to==='bn'?'en':'bn';
+        const text=q.replace(/অনুবাদ\s*(করো|করুন|দাও)?|translate|ইংরেজিতে|বাংলায়|আরবিতে|হিন্দিতে/gi,'')
+          .replace(/^[:：]/,'').trim();
+        if(text){setBusyLabel('🌐 অনুবাদ হচ্ছে…');
+          let out; try{out=await translateFree(text,from,to)}
+          catch{out=await translateFallback(text,from,to)}
+          pushDone(withQ,{role:'assistant',content:'🌐 '+out,by:'অনুবাদ টুল',expert:'🧰 টুলস'});return}
+      }
+      if(!att&&/সারসংক্ষেপ|summar/i.test(q)&&q.length>80){
+        setBusyLabel('📋 সারসংক্ষেপ হচ্ছে…');
+        const out=await summarizeText(q.replace(/^.*?সারসংক্ষেপ\s*(করো|করুন|দাও)?[:：]?/,''));
+        pushDone(withQ,{role:'assistant',content:'📋 '+out,by:'সারসংক্ষেপ টুল',expert:'🧰 টুলস'});return;
+      }
+      if(!att&&/টুলস|ছবি এডিট|pdf টুল|নোট|কাজের তালিকা/i.test(q)&&q.length<40){
+        setView('tools');
+        pushDone(withQ,{role:'assistant',content:'🧰 টুলস স্ক্রিন খুলে দিয়েছি — ছবি এডিটর, PDF, QR, ক্যালকুলেটর, নোট, কাজের তালিকা সহ ১৪টা টুল আছে।',
+          by:'টুলস',expert:'🧰 টুলস'});return;
+      }
+      if(urls.length&&!att){
+        // direct video link + edit/recreate order: download and use studio
+        if(classifyUrl(urls[0]).kind==='video'&&(isRecreateRequest(q)||isEditRequest(q))){
+          try{
+            setBusyLabel('🎬 লিংকের ভিডিও নামানো হচ্ছে…');
+            const resp=await fetch(urls[0]);
+            if(!resp.ok)throw new Error('HTTP '+resp.status);
+            const blob=await resp.blob();
+            if(blob.size>80*1024*1024)throw new Error('ভিডিও অনেক বড়');
+            const att2=await processFile(new File([blob],'link-video.mp4',{type:blob.type||'video/mp4'}));
+            if(isRecreateRequest(q))await doRecreate(withQ,q,att2);
+            else await doEditVideo(withQ,q,att2);
+            return;
+          }catch{/* download blocked: link reader below still opens it */}
+        }
+        await doLink(withQ,q,urls);return;
+      }
+      if(att?.kind==='video'&&isRecreateRequest(q)){await doRecreate(withQ,q,att);return}
+      if(att?.kind==='video'&&(isEditRequest(q)||isVideoMakeRequest(q))){await doEditVideo(withQ,q,att);return}
+      if(!att&&isCharacterRequest(q)){if(isVideoMakeRequest(q))setPendingVideo(q);doPropose(withQ,q,'character');return}
+      if(!att&&isBackgroundRequest(q)){doPropose(withQ,q,'background');return}
+      if(!att&&isVideoMakeRequest(q)){await doMakeVideo(withQ,q);return}
+      if(!att&&isVoiceRequest(q)){await doVoice(withQ,q);return}
       if(isImageRequest(q)&&!att){
         const url=imageUrl(q.replace(/ছবি\s*(বানাও|তৈরি করো|দাও|আঁকো)/g,'').trim()||q);
         const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:'🖼 ছবি তৈরি হয়েছে। ছবিতে চাপ দিলে বড় দেখা যাবে, নিচে ডাউনলোডও আছে।',image:url,by:'ফ্রি ছবি AI'}]};
@@ -75,19 +369,75 @@ export default function App(){
       const hist=withQ.msgs.slice(-12).map(m=>({role:m.role,content:m.content}));
       if(att)hist.push({role:'user',content:`ব্যবহারকারী ফাইল দিয়েছেন। ${att.summary}\n${att.text?('ভেতরের লেখা:\n'+att.text.slice(0,8000)):'(ছবি/ভিডিও সরাসরি দেখা যাচ্ছে না এখন — সৎভাবে বলো)'}\nপ্রশ্ন: ${q||'এই ফাইলে কী আছে, সারসংক্ষেপ দাও'}`});
       const cacheKey='acb.cache.'+q; const cached=!att&&q.length<200?load(cacheKey,null):null;
-      const {text,by,ms}=cached?{...cached,by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice,keys,system:BASE_SYSTEM+memoryPrompt(memory,q),onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
+      const expert=pickExpert(q||att?.summary||'');
+      const expertChoice=choice==='auto'?(MODEL_PREFS[expert.modelPref]||MODEL_PREFS.general)[0]:choice;
+      let know=''; try{know=(await import('./knowledge.js')).knowledgePrompt(q)}catch{}
+      const {text,by,ms}=cached?{...cached,by:cached.by+' (ক্যাশ)'}:await ask(hist,{choice:expertChoice,keys,system:expert.system+'\n'+BASE_SYSTEM+memoryPrompt(memory,q)+know,onStatus:(id,s)=>setStatus(p=>({...p,[id]:s}))});
       if(!cached&&!att&&q.length<200)try{localStorage.setItem(cacheKey,JSON.stringify({text,by}))}catch{}
-      const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:text,by,ms}]};
+      const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:text,by,ms,expert:expert.emoji+' '+expert.name_bn}]};
       setChats(prev=>[done,...prev.filter(x=>x.id!==c.id)]);
     }catch(e){
       const done={...withQ,msgs:[...withQ.msgs,{role:'assistant',content:'⚠️ '+e.message,by:'সিস্টেম'}]};
       setChats(prev=>[done,...prev.filter(x=>x.id!==c.id)]);
-    }finally{setBusy(false)}
+    }finally{setBusy(false);setBusyLabel('AI লিখছে…')}
+  }
+  async function selfCheck(auto=false){
+    if(upgradeBusy)return; setUpgradeBusy(true);
+    try{
+      const diag=diagnostics({status,agentLog,memory,chats,tasks,srv});
+      const {text,by}=await askRaw([{role:'user',content:selfCheckPrompt(diag)}],
+        {choice,keys,system:'তুমি অ্যাপের উন্নতি পরীক্ষক। শুধু JSON তালিকা দাও।',
+         onStatus:(id,st)=>setStatus(p=>({...p,[id]:st}))});
+      const sugg=parseSuggestions(text);
+      setUpgrade(u=>({...u,lastCheck:new Date().toDateString(),suggestions:sugg,
+        log:[{at:new Date().toISOString(),text:'🔍 নিজের পরীক্ষা শেষ ('+by+') — '+sugg.length+'টা উন্নতির প্রস্তাব'},...(u.log||[])].slice(0,40)}));
+      const small=sugg.find(x=>x.small);
+      if(auto&&upgrade.auto&&small){
+        upLog('🤖 অটো আপগ্রেড চালু — ছোট উন্নতি নিজে করছি: '+small.title_bn);
+        await implementUpgrade(small);
+      }
+    }catch(e){upLog('⚠️ নিজের পরীক্ষা হয়নি: '+e.message)}
+    finally{setUpgradeBusy(false)}
+  }
+  async function implementUpgrade(sugg){
+    if(agentBusy)return;
+    setView('agent'); setGoal(upgradeGoal(sugg));
+    upLog('🛠 উন্নতি শুরু: '+sugg.title_bn);
+    // run directly with the recipe goal
+    stopRef.current=false; setAgentBusy(true);
+    const g=upgradeGoal(sugg);
+    setAgentLog(prev=>[...prev,{kind:'goal',text:'🎯 নিজের আপগ্রেড: '+sugg.title_bn}]);
+    try{
+      const st=await runAgent({goal:g,repo:SELF_REPO,rules,token:ghToken.trim(),keys,choice,
+        memoryText:memoryPrompt(memory,g),
+        onStatus:(id,st2)=>setStatus(p=>({...p,[id]:st2})),
+        shouldStop:()=>stopRef.current,
+        onLog:e=>setAgentLog(prev=>[...prev,e])});
+      upLog(st?.done?'✅ আপগ্রেড কাজ শেষ — নতুন APK তৈরি হলে আপডেট বাটনে পাবেন':'⏳ আপগ্রেড অসম্পূর্ণ — কাজ মোডের লগ দেখুন');
+      setMemory(m=>addNote(m,'নিজের আপগ্রেড: '+sugg.title_bn+' — '+(st?.done?'শেষ':'অসম্পূর্ণ'),'কাজ','আপগ্রেড'));
+    }catch(e){upLog('⚠️ আপগ্রেড ভুল: '+e.message)}
+    finally{setAgentBusy(false)}
+  }
+  async function startTeam(){
+    const g=goal.trim(); if(!g||agentBusy)return;
+    stopRef.current=false; setAgentBusy(true); setTeamResult('');
+    setAgentLog(prev=>[...prev,{kind:'goal',text:'👥 টিমের কাজ: '+g}]);
+    try{
+      const r=await runTeam({task:g,keys,choice,rules,memoryText:memoryPrompt(memory,g),
+        onStatus:(id,st)=>setStatus(p=>({...p,[id]:st})),
+        shouldStop:()=>stopRef.current,
+        onLog:e=>setAgentLog(prev=>[...prev,e])});
+      setTeamResult(r.text);
+      setTasks(prev=>[{goal:g,repo:'৫০০ বিশেষজ্ঞ টিম',at:new Date().toISOString(),done:true,files:[]},...prev]);
+      setMemory(m=>addNote(m,'টিমের কাজ: '+g+' — শেষ ('+r.team.map(e=>e.name_bn).join(', ')+')','কাজ','টিম'));
+    }catch(e){setAgentLog(prev=>[...prev,{kind:'error',text:'⚠️ '+e.message}])}
+    finally{setAgentBusy(false)}
   }
   async function startAgent(){
     const g=goal.trim(); if(!g||agentBusy)return;
     stopRef.current=false; setAgentBusy(true);
-    setAgentLog(prev=>[...prev,{kind:'goal',text:'🎯 কাজ: '+g}]);
+    setAgentLog(prev=>[...prev,{kind:'goal',text:'🎯 কাজ: '+g},
+      {kind:'step',text:'👥 এই কাজের টিম: '+pickTeam(g).map(e=>e.emoji+' '+e.name_bn).join(', ')}]);
     try{
       const st=await runAgent({goal:g,repo:repo.trim(),rules,token:ghToken.trim(),keys,choice,memoryText:memoryPrompt(memory,g),
         onStatus:(id,st)=>setStatus(p=>({...p,[id]:st})),
@@ -103,17 +453,30 @@ export default function App(){
   return <div className="app">
     <header>
       <button className="icon" onClick={()=>setView(view==='list'?'chat':'list')}>☰</button>
-      <div><h1>AI Chat Board</h1><small>ফ্রি AI • সব মনে রাখে • APK বানায়</small></div>
+      <div><h1>AI Chat Board</h1><small>v{APP_VERSION} • ফ্রি AI • সব মনে রাখে • APK বানায়</small></div>
       <button className="icon" title="কাজ মোড" onClick={()=>setView(view==='agent'?'chat':'agent')}>🛠</button>
       <button className="icon" title="মেমোরি" onClick={()=>setView(view==='memory'?'chat':'memory')}>🧠</button>
+      <button className="icon" title="আপগ্রেড" onClick={()=>setView(view==='upgrade'?'chat':'upgrade')}>🔄</button>
+      <button className="icon" title="৫০০ বিশেষজ্ঞ টিম" onClick={()=>setView(view==='team'?'chat':'team')}>👥</button>
+      <button className="icon" title="টুলস" onClick={()=>setView(view==='tools'?'chat':'tools')}>🧰</button>
+      <button className="icon" title="ট্রেনিং লাইব্রেরি" onClick={()=>setView(view==='training'?'chat':'training')}>📚</button>
+      <button className="icon" title="Composio — সব অ্যাপ যুক্ত করুন" onClick={()=>setView(view==='composio'?'chat':'composio')}>🔌</button>
       <button className="icon" onClick={newChat}>＋</button>
       <button className="icon" onClick={()=>setView(view==='settings'?'chat':'settings')}>⚙️</button>
     </header>
+    {update&&<div className="updatebar">
+      <b>🎉 নতুন আপডেট আছে: v{update.latest}</b>
+      {update.notes_bn&&<p>{update.notes_bn}</p>}
+      <p>অ্যাপ মুছতে হবে না — নতুন APK আগেরটার ওপরেই বসবে, চ্যাট/মেমোরি সব থাকবে।</p>
+      {update.apkUrl?<a className="big dl" href={update.apkUrl} target="_blank">⬇ নতুন APK নামান ও আপডেট করুন</a>
+        :<p>APK লিংক শীঘ্রই আসছে।</p>}
+      <button className="big alt" onClick={()=>setUpdate(null)}>পরে করব</button>
+    </div>}
     {view==='list'&&<main className="panel"><h2>আগের চ্যাট (সব সেভ থাকে)</h2>
       <input className="textin" placeholder="চ্যাট খুঁজুন…" value={memQ} onChange={e=>setMemQ(e.target.value)}/>
       <button className="big" onClick={newChat}>＋ নতুন চ্যাট</button>
       {chats.filter(c=>!memQ||c.title.includes(memQ)||(c.msgs||[]).some(m=>String(m.content).includes(memQ))).map(c=><div key={c.id} className="row"><button className="grow" onClick={()=>{setActive(c.id);setView('chat')}}>{c.title}</button>
-      <button onClick={()=>setChats(chats.filter(x=>x.id!==c.id))}>🗑</button></div>)}
+      <button onClick={()=>{if(confirm('এই চ্যাট মুছবেন? মেমোরি কিন্তু থেকে যাবে।'))setChats(chats.filter(x=>x.id!==c.id))}}>🗑</button></div>)}
       {!chats.length&&<p>এখনো কোনো চ্যাট নেই।</p>}</main>}
     {view==='settings'&&<main className="panel"><h2>AI সেটিংস</h2>
       <label>মডেল বাছুন</label>
@@ -121,7 +484,9 @@ export default function App(){
         <option value="auto">অটো (সেরা — একটা ব্যস্ত হলে পরেরটা)</option>
         {FREE_MODELS.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
-      <h3>🤖 AI তালিকা — মোট {FREE_MODELS.length}টা key-ছাড়া ফ্রি মডেল + {Object.values(KEY_PROVIDERS).reduce((a,p)=>a+(p.models?.length||1),0)}টা ঐচ্ছিক key মডেল</h3>
+      <h3>🤖 AI তালিকা — মোট {FREE_MODELS.length}টা key-ছাড়া + {srv.reduce((a,p)=>a+p.models.length,0)}টা সার্ভার মডেল চালু ({srv.length}/{SERVER_PROVIDERS.length} প্রোভাইডার বসানো, মোট {SERVER_PROVIDERS.reduce((a,p)=>a+p.models.length,0)}টা সার্ভার মডেলের ব্যবস্থা)</h3>
+      <p className="note">✅ সার্ভার মোড: সব ফ্রি AI-র key সার্ভারে বসানো, আপনাকে কিছুই বসাতে হবে না।</p>
+      {srv.map(p=><p key={p.id}>{dot(status['srv-'+p.id])} {p.label} (সার্ভার) — {p.models.length} মডেল</p>)}
       <p className="note">সবগুলো অটো ঘুরবে — একটার লিমিট শেষ হলে পরেরটা, সারাদিন কাজ চলবে। 🟢 ঠিক 🔴 লিমিট 🟡 চলছে ⚪ পরীক্ষা হয়নি</p>
       {FREE_MODELS.map(m=><p key={m.id}>{dot(status[m.id])} {m.label}</p>)}
       <h3>নিজের ফ্রি key (ঐচ্ছিক — আরো লিমিট পেতে)</h3>
@@ -131,6 +496,16 @@ export default function App(){
         <textarea placeholder="প্রতি লাইনে একটা key বসান" id={'k-'+pid}/>
         <button className="big" onClick={()=>{const v=document.getElementById('k-'+pid).value.split('\n').map(s=>s.trim()).filter(Boolean);if(v.length)setKeys({...keys,[pid]:[...new Set([...(keys[pid]||[]),...v])]});document.getElementById('k-'+pid).value=''}}>key সেভ করুন</button>
       </div>)}
+      <h3>🔌 যুক্ত সেবা — GitHub + Composio</h3>
+      <div className="keybox">
+        <p>🐙 <b>GitHub</b> — সার্ভার মোডে যুক্ত ✅ (repo-তে কোড, commit, APK বিল্ড)</p>
+        <p>🔌 <b>Composio</b> — {compMsg||'Gmail/Drive/Sheets/Calendar/Slack/Notion/YouTube সহ ১,৫০০+ অ্যাপ'}</p>
+        <button className="big alt" onClick={async()=>{try{const c=await composioStatus();
+          setCompMsg(c.keySet?'🟢 সার্ভারে যুক্ত — 🔌 বাটনে গিয়ে অ্যাপগুলো একবার করে Connect করুন'
+            :'🟡 key সার্ভারে বসানো বাকি — Muse বসিয়ে দিলেই চালু হবে')}
+          catch(e){setCompMsg('⚠️ '+e.message)}}}>Composio অবস্থা দেখুন</button>
+        <button className="big" onClick={()=>setView('composio')}>🔌 Composio অ্যাপগুলো খুলুন</button>
+      </div>
       <h3>🐙 GitHub — সার্ভার মোড (ready) ✅</h3>
       <div className="keybox">
         <p>✅ সব তৈরি — আপনাকে কিছুই বসাতে হবে না। AI সার্ভারের মাধ্যমে আপনার GitHub প্রজেক্টে কাজ করবে।</p>
@@ -156,14 +531,16 @@ export default function App(){
       <p className="note">সৎ কথা: ফ্রি AI-র লিমিট আছে। এই অ্যাপ অনেকগুলো ফ্রি মডেল ঘুরিয়ে ব্যবহার করে, তাই লিমিট সহজে শেষ হয় না — একটা ব্যস্ত হলে অটোমেটিক পরেরটা উত্তর দেয়।</p>
     </main>}
     {view==='memory'&&<main className="panel"><h2>🧠 মেমোরি — সব মনে রাখে</h2>
-      <p className="note">আগে-পরের সব চ্যাট ও কাজ থেকে তথ্য, পছন্দ আর নিয়ম এখানে থাকে। প্রতিটা চ্যাট/কাজে AI এগুলো দেখে উত্তর দেয়। মেমোরি শুধু এই ফোনেই থাকে, অ্যাপ আপডেটেও মুছবে না।</p>
+      <p className="note">আগে-পরের সব চ্যাট ও কাজ থেকে তথ্য, পছন্দ আর নিয়ম এখানে থাকে। প্রতিটা চ্যাট/কাজে AI এগুলো দেখে উত্তর দেয়। মেমোরি ফোনে + <b>ক্লাউডে</b> দুই জায়গাতেই থাকে — চ্যাট মুছলে, অ্যাপ আপডেট করলে, এমনকি আবার ইনস্টল করলেও সব মনে থাকবে।</p>
+      {cloudMsg&&<p className="note">{cloudMsg}</p>}
+      <button className="big alt" onClick={async()=>{await cloudRestore(true);await cloudPush(true)}}>☁️ ক্লাউডের সঙ্গে এখনই মিলিয়ে নিন</button>
       <input className="textin" placeholder="মেমোরি খুঁজুন…" value={memQ} onChange={e=>setMemQ(e.target.value)}/>
       <textarea rows={2} id="mem-new" placeholder="নিজে মনে রাখতে লিখুন — যেমন: আমার দোকানের নাম ডেমো ফ্যাশন"/>
       <button className="big" onClick={()=>{const v=document.getElementById('mem-new').value.trim();if(v){setMemory(m=>addNote(m,v,'তথ্য','নিজে লিখেছেন'));document.getElementById('mem-new').value='';setMemMsg('✅ মনে রাখা হয়েছে')}}}>🧠 মনে রাখুন</button>
       {memMsg&&<p>{memMsg}</p>}
       <h3>মনে রাখা বিষয় ({memory.notes.length})</h3>
       {searchNotes(memory,memQ).map(n=><div key={n.id} className="row"><span className="grow"><b>[{n.kind}]</b> {n.text}<br/><small>{n.source} • {new Date(n.at).toLocaleDateString('bn-BD')}</small></span>
-        <button onClick={()=>setMemory(m=>({...m,notes:m.notes.filter(x=>x.id!==n.id)}))}>🗑</button></div>)}
+        <button onClick={()=>setMemory(m=>deleteNote(m,n))}>🗑</button></div>)}
       {!memory.notes.length&&<p>এখনো কিছু মনে রাখা হয়নি — চ্যাটে বলুন "মনে রাখো: …"</p>}
       <h3>আগের কাজ ({tasks.length})</h3>
       {tasks.map((t,i)=><p key={i}>{t.done?'✅':'⏳'} {t.goal} <small>({t.repo})</small></p>)}
@@ -175,43 +552,135 @@ export default function App(){
       <button className="big alt" onClick={()=>{try{const r=importMemory(document.getElementById('mem-import').value);
         setMemory(r.memory);if(r.chats)setChats(r.chats);if(r.tasks)setTasks(r.tasks);
         setMemMsg('✅ মেমোরি Import হয়েছে: '+r.memory.notes.length+' বিষয়')}catch(e){setMemMsg('⚠️ '+e.message)}}}>⬆ মেমোরি Import করুন</button>
+      <h3>সব মেমোরি মোছা (আলাদা বাটন)</h3>
+      <p className="note">চ্যাট মোছা আর মেমোরি মোছা আলাদা। এটা চাপলে ফোন + ক্লাউড দুই জায়গা থেকেই সব মেমোরি মুছে যাবে।</p>
+      <button className="big stop" onClick={async()=>{
+        if(!confirm('সত্যিই সব মেমোরি মুছবেন? ফোন ও ক্লাউড দুই জায়গা থেকেই মুছে যাবে।'))return;
+        if(!confirm('আবার নিশ্চিত করুন — এটা ফেরানো যাবে না।'))return;
+        setMemory({notes:[],deleted:[],migrated:true});
+        try{await deleteCloudMemory();setMemMsg('🗑 সব মেমোরি মোছা হয়েছে (ফোন + ক্লাউড)')}
+        catch(e){setMemMsg('ফোনের মেমোরি মোছা হয়েছে, ক্লাউডে হয়নি: '+e.message)}
+      }}>🗑 সব মেমোরি মুছুন</button>
+    </main>}
+    {view==='upgrade'&&<main className="panel"><h2>🔄 নিজে নিজে আপগ্রেড</h2>
+      <p className="note">অ্যাপ প্রতিদিন একবার নিজের অবস্থা (ভুল, লিমিট, মেমোরি) দেখে উন্নতির প্রস্তাব দেয়। ছোট ঠিকঠাক নিজে GitHub-এ করে নতুন APK বিল্ড পর্যন্ত এগিয়ে নেয়। নতুন APK আগেরটার ওপরেই বসবে — অ্যাপ মুছতে হবে না, মেমোরি থাকবে।</p>
+      <p>বর্তমান version: <b>v{APP_VERSION}</b></p>
+      <button className="big alt" onClick={async()=>{
+        try{const u=await checkUpdate();
+          if(u.newer){setUpdate(u);setUpdateMsg('🎉 নতুন version v'+u.latest+' আছে — উপরে বাটন দেখুন')}
+          else setUpdateMsg('✅ আপনার অ্যাপই সবশেষ version (v'+u.current+')');
+        }catch(e){setUpdateMsg('⚠️ '+e.message)}}}>🔍 আপডেট আছে কিনা দেখুন</button>
+      {updateMsg&&<p>{updateMsg}</p>}
+      <label className="row" style={{alignItems:'center'}}>
+        <input type="checkbox" checked={!!upgrade.auto} style={{width:26,height:26}}
+          onChange={e=>setUpgrade(u=>({...u,auto:e.target.checked}))}/>
+        <span className="grow">🤖 অটো আপগ্রেড চালু (ছোট উন্নতি নিজে নিজে করবে)</span>
+      </label>
+      <button className="big" disabled={upgradeBusy} onClick={()=>selfCheck(false)}>
+        {upgradeBusy?'পরীক্ষা চলছে…':'🔍 এখনই নিজের পরীক্ষা করুন'}</button>
+      {!!upgrade.suggestions?.length&&<><h3>উন্নতির প্রস্তাব</h3>
+        {upgrade.suggestions.map((sg,i)=><div key={i} className="keybox">
+          <b>{sg.small?'🟢 ছোট':'🟡 বড়'} — {sg.title_bn}</b>
+          <p>{sg.detail_bn}</p>
+          <button className="big alt" disabled={agentBusy} onClick={()=>implementUpgrade(sg)}>🛠 এটা এখনই করো</button>
+        </div>)}</>}
+      <h3>আপগ্রেড লগ</h3>
+      {(upgrade.log||[]).map((l,i)=><p key={i}>{l.text}<br/><small>{new Date(l.at).toLocaleString('bn-BD')}</small></p>)}
+      {!upgrade.log?.length&&<p>এখনো কোনো পরীক্ষা হয়নি।</p>}
+    </main>}
+    {view==='team'&&<main className="panel"><h2>👥 ৫০০ বিশেষজ্ঞ এজেন্ট টিম</h2>
+      <p className="note">প্রতিটা কাজে কোঅর্ডিনেটর উপযুক্ত ৫-১০ জন বিশেষজ্ঞ বেছে কাজ ভাগ করে দেয়, সবাই একসাথে নিজের সেরা মডেলে কাজ করে, শেষে কোঅর্ডিনেটর মিলিয়ে পেশাদার উত্তর দেয়। চ্যাটে প্রশ্ন করলেও সঠিক বিশেষজ্ঞই উত্তর দেবে — নাম দেখা যাবে।</p>
+      {!!charLib.length&&<><h3>🎭 আমার ক্যারেক্টার লাইব্রেরি ({charLib.length})</h3>
+      <div className="candgrid">{charLib.map((x,i)=><div key={i} className="cand"><img src={x.url} alt={x.name}/><span>{x.name}</span></div>)}</div></>}
+      {!!bgLib.length&&<><h3>🖼 আমার ব্যাকগ্রাউন্ড লাইব্রেরি ({bgLib.length})</h3>
+      <div className="candgrid">{bgLib.map((x,i)=><div key={i} className="cand"><img src={x.url} alt={x.name}/><span>{x.name}</span></div>)}</div></>}
+      {CATEGORIES.map(c=><p key={c.name}>{c.emoji} <b>{c.name}</b> — {c.count} জন</p>)}
+      <input className="textin" placeholder="বিশেষজ্ঞ খুঁজুন… (যেমন: ডাটা, কার্টুন, হিসাব)" value={teamQ} onChange={e=>setTeamQ(e.target.value)}/>
+      {EXPERTS.filter(e=>!teamQ||(e.name_bn+e.name_en+e.category+e.keywords).toLowerCase().includes(teamQ.toLowerCase()))
+        .map(e=><div key={e.id} className="row"><span className="grow">{e.emoji} <b>{e.no}. {e.name_bn}</b> <small>({e.name_en})</small><br/>
+          <small>{e.category} • মডেল: {e.modelPref}</small></span>
+          <button onClick={()=>{setInput(e.name_bn+' হিসেবে সাহায্য করুন: ');setView('chat')}}>জিজ্ঞেস করুন</button></div>)}
     </main>}
     {view==='agent'&&<main className="panel"><h2>🛠 কাজ মোড (Agent)</h2>
       <p className="note">কাজ লিখে দিন — AI ধাপে ধাপে আপনার GitHub প্রজেক্টে কাজ করবে। এক AI-র লিমিট শেষ হলে আরেক AI সেখান থেকেই সঙ্গে সঙ্গে শুরু করবে, কাজ থামবে না। ✅ GitHub সার্ভার মোডে যুক্ত — কিছু বসাতে হবে না।</p>
+      <div className="row">
+        <button className="grow" style={workMode==='github'?{background:'#0e7c66'}:{}} onClick={()=>setWorkMode('github')}>🛠 GitHub কাজ</button>
+        <button className="grow" style={workMode==='team'?{background:'#0e7c66'}:{}} onClick={()=>setWorkMode('team')}>👥 ৫০০ বিশেষজ্ঞ টিম</button>
+      </div>
+      {workMode==='team'&&<p className="note">টিম মোড: কোঅর্ডিনেটর ৫-১০ জন বিশেষজ্ঞ বেছে কাজ ভাগ করবে, সবাই একসাথে কাজ করে মিলিয়ে পেশাদার উত্তর দেবে — যেকোনো প্রশ্ন/কাজ।</p>}
       <label>Repo (owner/name)</label>
       <input className="textin" value={repo} onChange={e=>setRepo(e.target.value)} placeholder="mdirfanahmedrabbe-design/My-would-"/>
       <label>কাজটা লিখুন</label>
       <textarea rows={3} value={goal} onChange={e=>setGoal(e.target.value)} placeholder="যেমন: আমার জন্য একটা হিসাবের অ্যাপ বানাও, GitHub-এ নতুন repo করে APK তৈরি করে দাও"/>
-      {!agentBusy?<button className="big" onClick={startAgent} disabled={!goal.trim()}>▶ কাজ শুরু করুন</button>
+      {!agentBusy?<button className="big" onClick={workMode==='team'?startTeam:startAgent} disabled={!goal.trim()}>{workMode==='team'?'👥 টিম দিয়ে কাজ শুরু করুন':'▶ কাজ শুরু করুন'}</button>
         :<button className="big stop" onClick={()=>{stopRef.current=true}}>⏹ কাজ থামান</button>}
       <div className="agentlog">
         {agentLog.map((e,i)=><div key={i}><p className={'log-'+e.kind}>{e.text}{e.url&&<> <a href={e.url} target="_blank">commit দেখুন</a></>}{e.by&&<small> ({e.by})</small>}</p>
           {e.image&&<><img className="chatimg" src={e.image} alt="ছবি" onClick={()=>setFullImg(e.image)}/><a className="dlbtn" href={e.image} download target="_blank">⬇ ছবি ডাউনলোড</a></>}
-          {e.video&&extractMedia(e.video).map((md,j)=>md.type==='youtube'
+{e.video&&String(e.video).startsWith('blob:')
+            ?<><video className="chatvid" src={e.video} controls playsInline/>
+              <a className="dlbtn" href={e.video} download="ai-chat-board-video.webm">⬇ ভিডিও ডাউনলোড</a></>
+            :e.video&&extractMedia(e.video).map((md,j)=>md.type==='youtube'
             ?<iframe key={j} className="chatvid" src={md.url} allowFullScreen title="ভিডিও"/>
-            :<video key={j} className="chatvid" src={md.url} controls/>)}</div>)}
+            :<video key={j} className="chatvid" src={md.url} controls/>)}
+          {!!e.candidates?.length&&<div className="candgrid">{e.candidates.map(cd=>
+            <button key={cd.no} className="cand" onClick={()=>{pickCandidate(cd);
+              setAgentLog(prev=>[...prev,{kind:'done',text:'✅ নম্বর '+cd.no+' বাছাই হয়েছে, লাইব্রেরিতে সেভ। কাজ এগিয়ে নিতে আবার ▶ চাপুন।'}]);
+              setGoal(g=>(g?g+'\n':'')+'বাছাই করা '+(cd.kind==='character'?'ক্যারেক্টার':'ব্যাকগ্রাউন্ড')+' নম্বর '+cd.no+' ব্যবহার করো: '+cd.url);}}>
+              <img src={cd.url} alt={'অপশন '+cd.no}/><span>{cd.no} নম্বর — এটা বাছুন</span></button>)}</div>}
+          {e.audio&&<><audio className="chataudio" src={e.audio} controls/>
+            <a className="dlbtn" href={e.audio} download="ai-chat-board-voice.mp3">⬇ ভয়েস ডাউনলোড</a></>}</div>)}
         {agentBusy&&<p className="typing">AI কাজ করছে…</p>}
       </div>
+      {teamResult&&<div className="keybox"><h3>👥 টিমের চূড়ান্ত উত্তর</h3>
+        <div style={{whiteSpace:'pre-wrap',lineHeight:1.65}}>{teamResult}</div>
+        <button className="big alt" onClick={()=>navigator.clipboard?.writeText(teamResult)}>📋 উত্তর কপি করুন</button></div>}
       {!!agentLog.length&&<button className="big alt" onClick={()=>setAgentLog([])}>লগ মুছুন</button>}
     </main>}
+    {view==='composio'&&<React.Suspense fallback={<main className="panel"><p>🔌 Composio খুলছে…</p></main>}>
+      <Composio onAsk={t=>{setGoal(t);setView('agent')}}/></React.Suspense>}
+    {view==='tools'&&<React.Suspense fallback={<main className="panel"><p>🧰 টুলস খুলছে…</p></main>}>
+      <Tools onSummarize={summarizeText} onTranslateFallback={translateFallback}/></React.Suspense>}
+    {view==='training'&&<React.Suspense fallback={<main className="panel"><p>📚 ট্রেনিং লাইব্রেরি খুলছে…</p></main>}>
+      <Training trainingLog={trainingLog} onLearn={learnFromLink}
+        onUseLesson={l=>{setGoal(l.title+' — এই পাঠ অনুযায়ী আমার কাজটা করে দাও');setView('agent')}}/></React.Suspense>}
     {view==='chat'&&<>
       <main className="msgs">
-        {!msgs.length&&<div className="welcome"><h2>কী জানতে চান?</h2><p>গল্প, পড়াশোনা, ব্যবসা, লেখা, কোড — সব প্রশ্ন করুন। কোনো key লাগবে না।</p>
-        {['বাংলায় একটা ছোট গল্প লিখুন','ছবি বানাও: গ্রামের মাঠে পাঞ্জাবি-টুপি পরা ছেলে, কার্টুন স্টাইল','অ্যাপের ডিজাইন সাজাও — আমার অ্যাপটা কেমন হবে, রঙ/পেজ/বাটন সাজিয়ে অপশন দাও','মডেল বাছাই — কোন মডেল/ধরন ভালো হবে, সুবিধা-অসুবিধাসহ বুঝিয়ে দাও'].map(s=><button key={s} className="chip" onClick={()=>setInput(s)}>{s}</button>)}</div>}
+        {!msgs.length&&<div className="welcome"><h2>কী জানতে চান?</h2><p>গল্প, পড়াশোনা, ব্যবসা, লেখা, কোড, ভিডিও, ভয়েস — সব করুন। যেকোনো লিংক (ওয়েবসাইট, YouTube, Facebook, TikTok, ছবি, ভিডিও, PDF) পাঠালেই খুলে দেখে উত্তর দেব। কোনো key লাগবে না।</p>
+        <button className="chip" onClick={()=>setView('tools')}>🧰 সব টুলস দেখুন</button>
+        <button className="chip" onClick={()=>setView('training')}>📚 ট্রেনিং লাইব্রেরি</button>
+        {['বাংলায় একটা ছোট গল্প লিখুন','🔗 যেকোনো লিংক এখানে বসান — খুলে দেখে বলব ভেতরে কী আছে','ছবি বানাও: গ্রামের মাঠে পাঞ্জাবি-টুপি পরা ছেলে, কার্টুন স্টাইল','ভিডিও বানাও: রফিক মাঠে খেলতে গেল। সন্ধ্যায় বাড়ি ফিরে মাকে সব বলল।','ক্যারেক্টার বানাও: হিজাব পরা মিষ্টি মেয়ে কার্টুন','ভয়েস বানাও: আসসালামু আলাইকুম, আমি আপনার সহকারী','অ্যাপের ডিজাইন সাজাও — আমার অ্যাপটা কেমন হবে, রঙ/পেজ/বাটন সাজিয়ে অপশন দাও','মডেল বাছাই — কোন মডেল/ধরন ভালো হবে, সুবিধা-অসুবিধাসহ বুঝিয়ে দাও'].map(s=><button key={s} className="chip" onClick={()=>setInput(s)}>{s}</button>)}</div>}
         {msgs.map((m,i)=><div key={i} className={'msg '+m.role}><div className="bubble">{m.content}
           {m.file&&<div className="filecard">{m.file.summary}
             {!!m.file.frames?.length&&<div className="frames">{m.file.frames.map((f,j)=><img key={j} src={f} alt="ফ্রেম" onClick={()=>setFullImg(f)}/>)}</div>}</div>}
           {m.image&&<><img className="chatimg" src={m.image} alt="ছবি" onClick={()=>setFullImg(m.image)}/>
           <a className="dlbtn" href={m.image} download target="_blank">⬇ ছবি ডাউনলোড</a></>}
-          {extractMedia(m.content).map((md,j)=>md.type==='image'
+{!!m.candidates?.length&&<div className="candgrid">{m.candidates.map(cd=>
+            <button key={cd.no} className="cand" onClick={()=>pickCandidate(cd)}>
+              <img src={cd.url} alt={'অপশন '+cd.no}/><span>{cd.no} নম্বর — এটা বাছুন</span></button>)}</div>}
+          {m.video&&<><video className="chatvid" src={m.video} controls playsInline/>
+          <a className="dlbtn" href={m.video} download="ai-chat-board-video.webm">⬇ ভিডিও ডাউনলোড (WebM)</a></>}
+          {m.audio&&<><audio className="chataudio" src={m.audio} controls/>
+          <a className="dlbtn" href={m.audio} download="ai-chat-board-voice.mp3">⬇ ভয়েস ডাউনলোড (MP3)</a></>}
+          {m.link&&<div className="linkcard">
+            {m.link.thumbnail&&m.link.kind!=='image'&&<img className="chatimg" src={m.link.thumbnail} alt="লিংকের ছবি" onClick={()=>setFullImg(m.link.thumbnail)}/>}
+            {m.link.embed&&<iframe className="chatvid" src={m.link.embed} allowFullScreen title="লিংকের ভিডিও"/>}
+            {!!m.link.frames?.length&&<div className="frames">{m.link.frames.map((f,j)=><img key={j} src={f} alt="ফ্রেম" onClick={()=>setFullImg(f)}/>)}</div>}
+            {m.link.title&&<div className="linktitle">{m.link.title}</div>}
+            {m.link.author&&<div><small>{m.link.author}</small></div>}
+            <div>{m.link.summary}</div>
+            {m.link.note_bn&&<div className="linknote">ℹ️ {m.link.note_bn}</div>}
+            <a className="dlbtn" href={m.link.url} target="_blank">🔗 মূল লিংক খুলুন</a>
+          </div>}
+          {!m.link&&extractMedia(m.content).map((md,j)=>md.type==='image'
             ?<img key={j} className="chatimg" src={md.url} alt="ছবি" onClick={()=>setFullImg(md.url)}/>
             :md.type==='video'?<video key={j} className="chatvid" src={md.url} controls/>
             :<iframe key={j} className="chatvid" src={md.url} allowFullScreen title="ভিডিও"/>)}
           </div>
-          {m.role==='assistant'&&<div className="meta"><span>🤖 {m.by}{m.ms?` • ${(m.ms/1000).toFixed(1)} সেকেন্ড`:''}</span>
+          {m.role==='assistant'&&<div className="meta"><span>{m.expert?'👤 '+m.expert+' • ':''}🤖 {m.by}{m.ms?` • ${(m.ms/1000).toFixed(1)} সেকেন্ড`:''}</span>
           <button onClick={()=>{navigator.clipboard?.writeText(m.content);setCopied(i);setTimeout(()=>setCopied(''),1500)}}>{copied===i?'✅ কপি হয়েছে':'📋 কপি'}</button></div>}
         </div>)}
-        {busy&&<div className="msg assistant"><div className="bubble typing">AI লিখছে…</div></div>}
+        {busy&&<div className="msg assistant"><div className="bubble typing">{busyLabel}</div></div>}
         <div ref={endRef}/>
       </main>
 {attach&&<div className="attachbar">{attach.dataUrl?<img src={attach.dataUrl} alt=""/>:<span style={{fontSize:26}}>📄</span>}<span>{attach.summary||attach.name}</span>
@@ -221,7 +690,7 @@ export default function App(){
           onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;
             setAttach({name:f.name,size:f.size,summary:'⏳ ফাইল পড়ছি…',images:[]});
             try{setAttach(await processFile(f))}catch(err){setAttach({name:f.name,size:f.size,summary:'⚠️ ফাইল পড়া যায়নি: '+err.message,images:[]})}}}/></label>
-        <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder="প্রশ্ন লিখুন…"
+        <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder="প্রশ্ন বা যেকোনো লিংক লিখুন…"
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}}} rows={2}/>
         <button className="send" onClick={send} disabled={busy||(!input.trim()&&!attach)}>পাঠান ➤</button>
       </footer>

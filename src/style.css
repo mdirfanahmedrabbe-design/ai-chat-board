@@ -41,3 +41,26 @@ footer textarea{flex:1;border-radius:14px;border:1px solid #2b3f63;background:#0
 .fullimg img{max-width:100%;max-height:100%}
 .filecard{background:rgba(0,0,0,.25);border-radius:10px;padding:10px;margin-top:8px;white-space:pre-wrap;font-size:14px}
 .frames{display:flex;gap:6px;overflow-x:auto;margin-top:8px}.frames img{width:110px;border-radius:8px;cursor:pointer}
+
+.updatebar{background:#123524;border-bottom:2px solid #0e7c66;padding:14px;line-height:1.6}
+.updatebar p{margin:6px 0;color:#cfe9dd}
+.updatebar .dl{display:block;text-align:center;text-decoration:none}
+.chataudio{display:block;width:100%;margin-top:8px}
+.candgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.cand{background:#0d1626;border:2px solid #2b3f63;border-radius:12px;padding:6px;color:#fff;cursor:pointer}
+.cand img{width:100%;border-radius:8px;display:block}
+.cand span{display:block;padding:6px;font-size:15px;font-weight:700}
+
+.linkcard{background:rgba(0,0,0,.25);border:1px solid #2b3f63;border-radius:12px;padding:10px;margin-top:8px;font-size:14px;line-height:1.55}
+.linktitle{font-weight:700;font-size:16px;margin-top:8px}
+.linknote{color:#ffd479;margin-top:6px}
+.log-link{color:#8fd8c7}
+header{flex-wrap:wrap}header .icon{width:40px;height:40px;font-size:18px}
+.toolgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.toolbtn{background:#16233c;color:#fff;border:1px solid #26385c;border-radius:12px;padding:13px 8px;font-size:15px}
+.toolbtn.on{background:#0e7c66;border-color:#0e7c66;font-weight:700}
+.bigout{font-size:20px;font-weight:700;line-height:1.6}
+.swatches{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.swatch{height:74px;border:0;border-radius:12px;cursor:pointer;display:flex;align-items:flex-end;justify-content:center}
+.swatch span{background:rgba(0,0,0,.55);color:#fff;font-size:13px;padding:3px 8px;border-radius:8px;margin-bottom:6px}
+.codeout{background:#0d1626;border:1px solid #22304d;border-radius:12px;padding:12px;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.6;max-height:320px;overflow-y:auto}

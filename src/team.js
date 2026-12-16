@@ -30,6 +30,9 @@ async function pool(items,limit,fn){
 export async function runTeam({task,keys={},choice='auto',rules='',memoryText='',
   onLog,onStatus,shouldStop}){
   const team=pickTeam(task);
+  let know=''; try{know=(await import('./knowledge.js')).knowledgePrompt(task);
+    if(know)onLog?.({kind:'step',text:'📚 ট্রেনিং লাইব্রেরি থেকে প্রাসঙ্গিক পাঠ পড়ে টিম কাজ শুরু করছে'});}catch{}
+  memoryText=memoryText+know;
   const coordinator=team.find(e=>e.name_en==='Coordinator Planner')||team[0];
   onLog?.({kind:'goal',text:`👥 টিম (${team.length} জন): `+
     team.map(e=>e.emoji+' '+e.name_bn).join(', ')});

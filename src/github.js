@@ -76,6 +76,9 @@ export async function execTool(name,args,token){
 // --- APK building via GitHub Actions ---
 import {WORKFLOW_YAML,WORKFLOW_PATH} from './workflow.js';
 import {imageUrl} from './media.js';
+import {openLink,linkContext} from './link.js';
+import {searchTools,executeTool,listConnections,connectToolkit} from './composio.js';
+import {characterCandidates,backgroundCandidates} from './studio.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function latestRun(repo,token){
   const d=await gh(`/repos/${repo}/actions/runs?per_page=5`,{token});
@@ -93,11 +96,12 @@ Object.assign(TOOLS,{
       throw e;
     }
   },
-  async trigger_build({repo,workflow='build-apk.yml',ref='main',app_name,package_name,version_name},token){
+  async trigger_build({repo,workflow='build-apk.yml',ref='main',app_name,package_name,version_name,version_code},token){
     needToken(token);
     const inputs={}; if(app_name)inputs.app_name=String(app_name);
     if(package_name)inputs.package_name=String(package_name);
     if(version_name)inputs.version_name=String(version_name);
+    if(version_code)inputs.version_code=String(version_code);
     await gh(`/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`,
       {token,method:'POST',body:{ref,inputs}});
     await sleep(4000);
@@ -144,9 +148,62 @@ Object.assign(TOOLS,{
     return {image_url:imageUrl(String(prompt),width,height),prompt:String(prompt),
       note_bn:'ছবি তৈরি হয়েছে — চ্যাটে দেখানো হচ্ছে'};
   },
+  async make_video({text}){ if(!text)throw new Error('ভিডিওর লেখা নেই');
+    return {video_text:String(text),note_bn:'ভিডিও বানানো হচ্ছে — চ্যাটে দেখা যাবে'}; },
+  async make_voice({text,style=''}){ if(!text)throw new Error('ভয়েসের লেখা নেই');
+    return {voice_text:String(text),style:String(style),note_bn:'ভয়েস বানানো হচ্ছে'}; },
+  async propose_characters({description,count=4}){
+    if(!description)throw new Error('ক্যারেক্টারের বর্ণনা নেই');
+    return {candidates:characterCandidates(String(description),count),
+      note_bn:'ক্যারেক্টারের ছবি বানানো হয়েছে — ব্যবহারকারী নম্বর বেছে নিলে সেই ক্যারেক্টার লাইব্রেরিতে সেভ হয়ে কাজ এগোবে'};
+  },
+  async propose_backgrounds({description,count=4}){
+    if(!description)throw new Error('ব্যাকগ্রাউন্ডের বর্ণনা নেই');
+    return {candidates:backgroundCandidates(String(description),count),
+      note_bn:'ব্যাকগ্রাউন্ডের ছবি বানানো হয়েছে — ব্যবহারকারী নম্বর বেছে নিলে সেভ হয়ে কাজ এগোবে'};
+  },
   async show_video({url,title=''}){
     if(!url)throw new Error('ভিডিওর লিংক নেই');
     return {video_url:String(url),title:String(title||''),note_bn:'ভিডিও চ্যাটে দেখানো হচ্ছে'};
+  },
+  async open_link({url}){
+    if(!url)throw new Error('লিংক (url) নেই');
+    const r=await openLink(String(url));
+    return {kind:r.kind,url:r.url,final_url:r.finalUrl,title:r.title,
+      author:r.author||'',summary:r.summary,login_wall:r.loginWall,
+      content:linkContext(r).slice(0,6000),
+      images:(r.images||[]).slice(0,6),
+      links:(r.links||[]).slice(0,10),
+      ...(r.thumbnail?{image_url:r.thumbnail}:{}),
+      ...(r.videoUrl||r.embed?{video_url:r.videoUrl||r.url}:{}),
+      note_bn:r.note_bn||'লিংক খুলে পড়া হয়েছে'};
+  },
+});
+Object.assign(TOOLS,{
+  async composio_search({query='',toolkit=''}){
+    const r=await searchTools({query,toolkit,limit:20});
+    return {tools:(r.tools||[]).map(t=>({slug:t.slug,toolkit:t.toolkit,
+      description:t.description,dangerous:t.dangerous,
+      input_parameters:t.input_parameters})),
+      note_bn:'Composio tool পাওয়া গেছে — ঠিক slug আর input_parameters অনুযায়ী composio_execute চালাও'};
+  },
+  async composio_connections(){
+    const r=await listConnections();
+    return {connections:r.connections||[],
+      note_bn:'যুক্ত অ্যাকাউন্টের তালিকা — যেটা যুক্ত নয়, composio_connect দিয়ে লিংক বানিয়ে ব্যবহারকারীকে দাও'};
+  },
+  async composio_connect({toolkit}){
+    if(!toolkit)throw new Error('toolkit slug লাগবে (যেমন gmail)');
+    const r=await connectToolkit(String(toolkit).toLowerCase());
+    return {...r,note_bn:'ব্যবহারকারীকে এই connect লিংক খুলে একবার অনুমতি দিতে বলো: '+(r.redirect_url||'')};
+  },
+  async composio_execute({tool_slug,arguments:args={},confirm=false}){
+    if(!tool_slug)throw new Error('tool_slug লাগবে — আগে composio_search করো');
+    const r=await executeTool({tool_slug,arguments:args,confirm:confirm===true});
+    if(r.needsConfirm)return {needsConfirm:true,tool_slug,
+      note_bn:r.note_bn+' ব্যবহারকারী নিজে স্পষ্ট করে পাঠাতে/মুছতে বললেই confirm:true দেবে, নাহলে done দিয়ে অনুমতি চাও।'};
+    return {tool_slug,ok:r.ok,data:JSON.stringify(r.data).slice(0,3500),
+      error:r.error,note_bn:r.ok?'✅ Composio কাজ শেষ':'⚠️ Composio কাজে ভুল: '+(r.error||'')};
   },
 });
 export const TOOL_NAMES=Object.keys(TOOLS);

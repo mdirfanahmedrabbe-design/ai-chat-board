@@ -54,13 +54,23 @@ Tools:
 - create_repo {name,description,private} — নতুন repo
 - list_commits {repo} — শেষ commit গুলো
 - add_apk_workflow {repo} — repo-তে APK বিল্ড workflow যোগ (GitHub Actions)
+- propose_characters {description,count} — ক্যারেক্টারের ছবির অপশন বানাও, ব্যবহারকারী নম্বর বেছে নেবেন (মুসলিম নিয়ম: মেয়েরা হিজাব, ছেলেরা পাঞ্জাবি-টুপি)
+- propose_backgrounds {description,count} — ব্যাকগ্রাউন্ডের অপশন বানাও, ব্যবহারকারী বেছে নেবেন
+- make_video {text} — টেক্সট/গল্প থেকে ভিডিও বানাও (চ্যাটে দেখা যাবে)
+- make_voice {text,style} — মানুষের মতো ভয়েস বানাও (মেয়ে/ছেলে/বাচ্চা/বুড়ো/খবর/গল্প)
 - generate_image {prompt} — ছবি বানাও (অ্যাপের ডিজাইন/মকআপ/ক্যারেক্টার), চ্যাটে দেখা যাবে
 - show_video {url,title} — ভিডিও চ্যাটে দেখাও (mp4/webm/YouTube)
+- composio_search {query,toolkit?} — Composio-তে অ্যাপের কাজ খোঁজো (Gmail/Drive/Sheets/Calendar/Slack/Notion/YouTube ইত্যাদি ১,৫০০+ অ্যাপ)
+- composio_connections {} — কোন অ্যাপ যুক্ত আছে দেখো
+- composio_connect {toolkit} — অ্যাপ যুক্ত করার লিংক বানাও (ব্যবহারকারী একবার অনুমতি দেবেন)
+- composio_execute {tool_slug,arguments,confirm?} — যুক্ত অ্যাপের ভেতরে কাজ করো। পাঠানো/মোছা/বদলানোর কাজে ব্যবহারকারী নিজে স্পষ্ট বললেই confirm:true, নাহলে done দিয়ে অনুমতি চাও
+- open_link {url} — যেকোনো লিংক খুলে দেখো (ওয়েবপেজ/YouTube/Facebook/TikTok/Instagram/ছবি/ভিডিও/PDF): শিরোনাম, লেখা, transcript, ছবি ফেরত আসে; লগইন-দেওয়াল পেজে প্রকাশ্য তথ্যটুকুই পাবে, আন্দাজ করবে না
 - trigger_build {repo,app_name,package_name,version_name} — APK বিল্ড শুরু
 - check_build {repo,run_id?} — বিল্ড অবস্থা
 - wait_build {repo,run_id?} — বিল্ড শেষ পর্যন্ত অপেক্ষা (কয়েক মিনিট)
 - get_artifact_link {repo,run_id?} — তৈরি APK নামানোর নির্দেশ/লিংক
 - done {summary_bn} — কাজ শেষ হলে বাংলায় সারসংক্ষেপ, APK লিংক থাকলে অবশ্যই দেবে
+Composio ধারা: composio_connections দেখো → যুক্ত না থাকলে composio_connect লিংক দিয়ে done-এ ব্যবহারকারীকে অনুমতি দিতে বলো → composio_search দিয়ে ঠিক tool slug ও input_parameters বের করো → composio_execute।
 নতুন অ্যাপ বানানোর ধারা: create_repo → package.json, index.html, src/main.jsx, src/App.jsx, src/style.css, vite.config.js লেখো (ছোট, সম্পূর্ণ, চলবে এমন কোড; vite base './') → add_apk_workflow → trigger_build → wait_build → সফল হলে get_artifact_link → done-এ ডাউনলোড নির্দেশ দাও। বিল্ড ব্যর্থ হলে log-এর কারণ আন্দাজে ঠিক করে আবার trigger করো।
 নিয়ম: আগে পড়ে বুঝে তারপর লেখো। delete করা যাবে না। এক ধাপে একটাই tool। কাজ শেষ না হলে done দেবে না।`;
 }
@@ -68,7 +78,10 @@ Tools:
 // onLog({kind:'step'|'switch'|'wait'|'done'|'error', text, ...})
 export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={},choice='auto',onLog,onStatus,shouldStop,memoryText=''}){
   const state={goal,repo,steps:[],filesRead:[],filesChanged:[],lastResult:''};
-  const sys=systemPrompt(rules,memoryText);
+  // Agents consult the training library before working (lazy chunk).
+  let know=''; try{know=(await import('./knowledge.js')).knowledgePrompt(goal);
+    if(know)onLog?.({kind:'step',text:'📚 ট্রেনিং লাইব্রেরি থেকে প্রাসঙ্গিক পাঠ পড়ে নেওয়া হয়েছে'});}catch{}
+  const sys=systemPrompt(rules,memoryText+know);
   let parseFails=0;
   for(let step=1;step<=30;step++){
     if(shouldStop?.()){onLog?.({kind:'error',text:'⏹ আপনি কাজ থামিয়েছেন।'});return state;}
@@ -108,7 +121,12 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
       if(['add_apk_workflow','trigger_build','check_build','wait_build','get_artifact_link'].includes(action.tool))
         onLog?.({kind:'build',text:'📦 '+(result.note_bn||result.download_bn||action.tool),url:result.run_url||result.url||result.runs_url});
       if(result.image_url)onLog?.({kind:'image',text:'🖼 '+result.prompt,image:result.image_url});
+      if(result.candidates)onLog?.({kind:'candidates',text:'👆 পছন্দের নম্বরে চাপ দিন — বাছাই হলেই সেভ হয়ে কাজ এগোবে',candidates:result.candidates});
+      if(action.tool==='make_video')onLog?.({kind:'make_video',text:'🎬 ভিডিও বানানো হচ্ছে…',videoText:action.args.text||state.goal});
+      if(action.tool==='make_voice')onLog?.({kind:'make_voice',text:'🎙 ভয়েস বানানো হচ্ছে…',voiceText:action.args.text||'',voiceStyle:action.args.style||''});
       if(result.video_url)onLog?.({kind:'video',text:'🎬 '+(result.title||result.video_url),video:result.video_url});
+      if(action.tool.startsWith('composio_'))onLog?.({kind:'step',text:'🔌 '+(result.note_bn||action.tool)});
+      if(action.tool==='open_link')onLog?.({kind:'link',text:'🔗 '+result.summary+(result.note_bn?' — '+result.note_bn:'')});
       if(action.tool==='create_or_update_file'){
         state.filesChanged.push(action.args.path);
         onLog?.({kind:'commit',text:`📝 ${action.args.path} ${result.created?'তৈরি':'আপডেট'} — commit ${result.commit||''}`,url:result.commit_url});
