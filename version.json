@@ -1,8 +1,8 @@
 {
-  "version": "4.1.0",
-  "versionCode": 20,
-  "apkUrl": "https://muse.ai/files/1436121959575322/1137068096041425/q46pzoisotd1j8un4x38fcgc/ai-chat-board-v4.1.apk",
-  "notes_bn": "ভিডিও দৈর্ঘ্যের সত্য: যত মিনিট বলবেন সব দৃশ্য রেন্ডার হবে, আসল দৈর্ঘ্য মেপে তবেই দাবি। Pollinations Busy এরর-ছবি ব্যাকগ্রাউন্ডে আর যাবে না — যাচাই করে বাতিল, আঁকা গ্রামের ব্যাকগ্রাউন্ড।",
+  "version": "4.2.0",
+  "versionCode": 21,
+  "apkUrl": "https://muse.ai/files/1436121959575322/1729410375365182/kgbc5k1inmtkdzb3adkhg9ke/ai-chat-board-v4.2.apk",
+  "notes_bn": "প্রতি সেকেন্ডের বিট পরিকল্পনা ও ফ্রেম QA: এক সেকেন্ডও বাদ নয়, প্রতি সেকেন্ডে ছোট মুভমেন্ট ডিটেল, ক্যারেক্টার রেফারেন্স লিংকের ডিজাইনে।",
   "releasedAt": "2026-12-16",
   "package": "com.hafijur.aichatboard"
 }
