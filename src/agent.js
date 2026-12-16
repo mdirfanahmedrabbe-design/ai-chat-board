@@ -1,0 +1,116 @@
+// Agent mode (কাজ মোড): multi-step loop. If a provider hits its limit MID-TASK,
+// the next provider receives the FULL task state (goal, steps done, files, last
+// result) and resumes from the same point immediately — work never stops.
+import {askRaw} from './ai.js';
+import {execTool,TOOL_NAMES} from './github.js';
+
+export const DEFAULT_RULES=`- সব উত্তর ও ব্যাখ্যা বাংলায়, সহজ ভাষায়।
+- সব ক্যারেক্টার মুসলিম: মেয়েরা হিজাব (মুখ ও হাত দেখা যাবে, মাথায় ফুল নয়), ছেলেরা পাঞ্জাবি-টুপি।
+- অ্যাপ সম্পূর্ণ ফ্রি থাকবে, ব্যবহারকারীকে কোনো key বসাতে হবে না।
+- ছোট ছোট commit করবে, প্রতিটি পরিবর্তন পরিষ্কার message দিয়ে।
+- কিছু মুছবে না (delete নিষেধ)।`;
+
+export function parseAction(text){
+  if(!text)throw new Error('খালি উত্তর');
+  let t=text.replace(/```(?:json)?/gi,'').trim();
+  const start=t.indexOf('{'); if(start<0)throw new Error('JSON পাওয়া যায়নি: '+t.slice(0,120));
+  // find matching closing brace (string-aware)
+  let depth=0,inStr=false,esc=false;
+  for(let i=start;i<t.length;i++){
+    const c=t[i];
+    if(esc){esc=false;continue}
+    if(c==='\\'&&inStr){esc=true;continue}
+    if(c==='"')inStr=!inStr;
+    else if(!inStr&&c==='{')depth++;
+    else if(!inStr&&c==='}'&&--depth===0){
+      const obj=JSON.parse(t.slice(start,i+1));
+      if(!obj.tool)throw new Error('tool নেই JSON-এ');
+      return {tool:String(obj.tool),args:obj.args||{},thought_bn:obj.thought_bn||obj.thought||''};
+    }
+  }
+  throw new Error('অসম্পূর্ণ JSON');
+}
+
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function statePrompt(state){
+  const steps=state.steps.map((s,i)=>`${i+1}. [${s.tool}] ${s.thought_bn||''} → ${String(s.resultSummary||'').slice(0,300)}`).join('\n');
+  return `লক্ষ্য (goal): ${state.goal}
+মূল repo: ${state.repo||'(বলা নেই)'}
+এ পর্যন্ত করা ধাপ:\n${steps||'(এখনো কিছু হয়নি)'}
+পড়া ফাইল: ${state.filesRead.join(', ')||'নেই'}
+বদলানো ফাইল: ${state.filesChanged.join(', ')||'নেই'}
+শেষ ফলাফল: ${String(state.lastResult||'').slice(0,4000)}`;
+}
+function systemPrompt(rules){
+  return `তুমি AI Chat Board-এর কাজের এজেন্ট। ব্যবহারকারীর GitHub প্রজেক্টে তার কথা ও নিয়ম অনুযায়ী কাজ করো।
+ব্যবহারকারীর নিয়ম (অবশ্যই মানবে):\n${rules}
+প্রতিটি উত্তরে শুধু একটা JSON দেবে, অন্য কিছু নয়:
+{"tool":"<tool>","args":{...},"thought_bn":"বাংলায় ছোট করে কী করছ"}
+Tools:
+- list_repos {owner?} — repo তালিকা
+- list_files {repo:"owner/name",path:""} — ফোল্ডারের ফাইল
+- read_file {repo,path} — ফাইল পড়া
+- create_or_update_file {repo,path,content,message} — ফাইল তৈরি/বদল + commit (পুরো নতুন content দেবে)
+- create_repo {name,description,private} — নতুন repo
+- list_commits {repo} — শেষ commit গুলো
+- done {summary_bn} — কাজ শেষ হলে বাংলায় সারসংক্ষেপ
+নিয়ম: আগে পড়ে বুঝে তারপর লেখো। delete করা যাবে না। এক ধাপে একটাই tool। কাজ শেষ না হলে done দেবে না।`;
+}
+
+// onLog({kind:'step'|'switch'|'wait'|'done'|'error', text, ...})
+export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={},choice='auto',onLog,onStatus,shouldStop}){
+  const state={goal,repo,steps:[],filesRead:[],filesChanged:[],lastResult:''};
+  const sys=systemPrompt(rules);
+  let parseFails=0;
+  for(let step=1;step<=20;step++){
+    if(shouldStop?.()){onLog?.({kind:'error',text:'⏹ আপনি কাজ থামিয়েছেন।'});return state;}
+    // --- get next action, rotating providers; if ALL busy, backoff and retry ---
+    let reply=null;
+    for(let round=0;;round++){
+      if(shouldStop?.()){onLog?.({kind:'error',text:'⏹ আপনি কাজ থামিয়েছেন।'});return state;}
+      try{
+        reply=await askRaw([{role:'user',content:statePrompt(state)+'\n\nপরের ধাপের JSON দাও।'}],
+          {choice,keys,system:sys,onStatus,
+           onSwitch:(prev,next)=>onLog?.({kind:'switch',text:`🔄 ${prev}-এর লিমিট শেষ, ${next} সেখান থেকেই কাজ শুরু করল`})});
+        break;
+      }catch(e){
+        if(!e.allBusy)throw e;
+        const wait=Math.min(15*(round+1),60);
+        onLog?.({kind:'wait',text:`⏳ সব ফ্রি AI ব্যস্ত — ${wait} সেকেন্ড অপেক্ষা করে সেখান থেকেই আবার শুরু হবে (কাজ থামবে না)`});
+        await sleep(wait*1000);
+      }
+    }
+    let action;
+    try{action=parseAction(reply.text);parseFails=0;}
+    catch(e){
+      if(++parseFails>3){onLog?.({kind:'error',text:'⚠️ AI ঠিকমতো JSON দিচ্ছে না, কাজ থামল। আবার চেষ্টা করুন।'});return state;}
+      state.lastResult='ভুল ফরম্যাট: '+e.message+'। শুধু JSON দাও।';
+      onLog?.({kind:'wait',text:'↩️ AI-র উত্তর ঠিক ফরম্যাটে ছিল না, আবার বলা হচ্ছে…'});
+      continue;
+    }
+    if(action.tool==='done'){
+      onLog?.({kind:'done',text:'✅ কাজ শেষ: '+(action.args.summary_bn||action.thought_bn||''),by:reply.by});
+      state.done=true; return state;
+    }
+    onLog?.({kind:'step',text:`ধাপ ${step}: ${action.thought_bn||action.tool}`,tool:action.tool,by:reply.by});
+    try{
+      const result=await execTool(action.tool,action.args,token);
+      const summary=JSON.stringify(result).slice(0,500);
+      if(action.tool==='read_file')state.filesRead.push(action.args.path);
+      if(action.tool==='create_or_update_file'){
+        state.filesChanged.push(action.args.path);
+        onLog?.({kind:'commit',text:`📝 ${action.args.path} ${result.created?'তৈরি':'আপডেট'} — commit ${result.commit||''}`,url:result.commit_url});
+      }
+      state.steps.push({tool:action.tool,thought_bn:action.thought_bn,resultSummary:summary});
+      state.lastResult=JSON.stringify(result).slice(0,4000);
+    }catch(e){
+      state.steps.push({tool:action.tool,thought_bn:action.thought_bn,resultSummary:'ভুল: '+e.message});
+      state.lastResult='Tool ভুল: '+e.message+'। অন্য উপায়ে চেষ্টা করো বা done দিয়ে জানাও।';
+      onLog?.({kind:'error',text:'⚠️ '+e.message});
+      if(/token লাগবে/.test(e.message)){onLog?.({kind:'error',text:'🔑 GitHub token ছাড়া লেখা যাবে না — সেটিংসে token বসিয়ে আবার কাজ দিন। পড়ার কাজ token ছাড়াই হয়।'});return state;}
+    }
+  }
+  onLog?.({kind:'error',text:'⚠️ ২০ ধাপ শেষ, কাজ পুরো হয়নি। আবার কাজ দিলে সেখান থেকে এগোবে।'});
+  return state;
+}
+export {TOOL_NAMES};
