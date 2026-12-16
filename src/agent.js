@@ -5,7 +5,8 @@ import {askRaw} from './ai.js';
 import {execTool,TOOL_NAMES} from './github.js';
 import {correctBengali} from './spell.js';
 
-export const DEFAULT_RULES=`- সব উত্তর ও ব্যাখ্যা বাংলায়, সহজ ভাষায়, শুদ্ধ বানানে (হইছে নয় হয়েছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার)। শিরোনাম/ভয়েসওভারেও শুদ্ধ বাংলা।
+import {VIDEO_SOP_BN} from './sop.js';
+export const DEFAULT_RULES=VIDEO_SOP_BN+'\n'+`- সব উত্তর ও ব্যাখ্যা বাংলায়, সহজ ভাষায়, শুদ্ধ বানানে (হইছে নয় হয়েছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার)। শিরোনাম/ভয়েসওভারেও শুদ্ধ বাংলা।
 - সব ক্যারেক্টার মুসলিম: মেয়েরা হিজাব (মুখ ও হাত দেখা যাবে, মাথায় ফুল নয়), ছেলেরা পাঞ্জাবি-টুপি।
 - অ্যাপ সম্পূর্ণ ফ্রি থাকবে, ব্যবহারকারীকে কোনো key বসাতে হবে না।
 - ছোট ছোট commit করবে, প্রতিটি পরিবর্তন পরিষ্কার message দিয়ে।
@@ -89,7 +90,7 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
     if(shouldStop?.()){onLog?.({kind:'error',text:'⏹ আপনি কাজ থামিয়েছেন।'});return state;}
     // --- get next action, rotating providers; if ALL busy, backoff and retry ---
     let reply=null;
-    for(let round=0;;round++){
+    for(let round=0;round<8;round++){
       if(shouldStop?.()){onLog?.({kind:'error',text:'⏹ আপনি কাজ থামিয়েছেন।'});return state;}
       try{
         reply=await askRaw([{role:'user',content:statePrompt(state)+'\n\nপরের ধাপের JSON দাও।'}],
@@ -103,6 +104,7 @@ export async function runAgent({goal,repo='',rules=DEFAULT_RULES,token='',keys={
         await sleep(wait*1000);
       }
     }
+    if(!reply){onLog?.({kind:'error',text:'⚠️ সব ফ্রি AI অনেকক্ষণ ব্যস্ত — কাজ এখানেই থামল, পরে আবার শুরু করুন।'});return state;}
     let action;
     try{action=parseAction(reply.text);parseFails=0;}
     catch(e){

@@ -24,7 +24,7 @@ const Studio=React.lazy(()=>import('./Studio.jsx'));
 import {makeVoice,pickVoicePreset,voiceTextFrom,isVoiceRequest,VOICE_PRESETS,
   renderScenesVideo,durationClaimBn,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
   isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest,
-  VILLAGE_STYLE,useVillageStyle,applyVillageStyle,villageStoryboardPrompt,expandScenes} from './studio.js';
+  VILLAGE_STYLE,useVillageStyle,applyVillageStyle,villageStoryboardPrompt,expandScenes,extractReferenceStyle} from './studio.js';
 
 // v4.0.1 clean UI: chat page only (messages+input). Everything else
 // lives in the ⋮ three-dot menu, each feature its own separate page.
@@ -317,11 +317,12 @@ export default function App(){
       if(bgLib[0])scenes=scenes.map(sc=>({...sc,bgImg:bgLib[0].url}));
       await showDiscussion(c,analyses,scenes,captions,token,progress,3);
       progress('🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে…',4);
-      let r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,
+      const referenceStyle=extractReferenceStyle(analyses);
+      let r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,referenceStyle,
         signal:token,maxScenes:count,onProgress:renderProgress(progress,4)});
       if(mins&&!r.durationOk){ // QA failed: redo automatically once
         progress('🔍 QA এজেন্ট: দৈর্ঘ্য কম হয়েছে, আবার বানাচ্ছি…',4);
-        r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,
+        r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,referenceStyle,
           signal:token,maxScenes:count,onProgress:renderProgress(progress,4)});
       }
       token.throwIfCancelled();
@@ -376,10 +377,10 @@ export default function App(){
     const preset=pickVoicePreset(q); const captions=wantsCaptions(q);
     await showDiscussion(c,[{title:att.name||'আপলোড করা ভিডিও',url:'',analysis:'আপলোড করা ভিডিওর ফ্রেম দেখে দৃশ্য সাজানো হয়েছে।'}],scenes,captions,token,progress,2);
     scenes=expandScenes(scenes,count);
-    const r=await renderScenesVideo(scenes,{preset,captions,signal:token,maxScenes:count,targetSeconds:targetSecondsForRequest(q),onProgress:renderProgress(progress,3)});
+    const r=await renderScenesVideo(scenes,{preset,captions,signal:token,maxScenes:count,targetSeconds:targetSecondsForRequest(q),referenceStyle:extractReferenceStyle([{title:att.name||'',analysis:att.summary||''}]),onProgress:renderProgress(progress,3)});
     token.throwIfCancelled();
     pushDone(c,{role:'assistant',
-      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.actualSeconds+' সেকেন্ড, '+r.scenesRendered+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস আছে, ক্যাপশন নেই, ক্যারেক্টার হাঁটে ও মুখ নেড়ে কথা বলে — নিচে দেখুন ও ডাউনলোড করুন।',
+      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.actualSeconds+' সেকেন্ড, '+r.scenesRendered+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস আছে, ক্যাপশন নেই, ক্যারেক্টার হাঁটে ও মুখ নেড়ে কথা বলে। '+r.qa.report_bn+' নিচে দেখুন ও ডাউনলোড করুন।',
       video:r.url,videoPoster:r.poster,videoName:r.fileName,by:'কার্টুন স্টুডিও',expert:'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ'});
     }finally{endJob()}
   }

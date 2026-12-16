@@ -6,7 +6,9 @@ const store=typeof localStorage!=='undefined'?localStorage:null;
 // --- Permanent style seed (v3.7): user order 2026-12-16. Seeded into
 // memory on load (local + cloud merge keeps it), idempotent, respects a
 // deliberate note deletion (tombstone). ---
+import {VIDEO_SOP_BN} from './sop.js';
 export const STYLE_MEMORY_SEED=[
+  {kind:'নিয়ম',text:VIDEO_SOP_BN},
   {kind:'নিয়ম',text:'ভিডিও বানাতে বললেই ডিফল্ট স্টাইল: বাংলা গ্রাম কার্টুন গল্প — গ্রামের পরিবারের আবেগী/নৈতিক গল্প, দৃশ্য ধরে ধরে, অন্য স্টাইল স্পষ্ট করে বললেই কেবল বদলাবে।'},
   {kind:'নিয়ম',text:'গ্রাম কার্টুনের ক্যারেক্টার: 2D মুসলিম গ্রামবাসী, মেয়েরা হিজাব (মুখ ও হাত দেখা যাবে, ফুল নয়), ছেলেরা পাঞ্জাবি-টুপি; ব্যাকগ্রাউন্ড: টিনের বাড়ি-উঠান, পুকুর, ধানক্ষেত, রান্নাঘর, বাজার, নদী পাড়। ক্যারেক্টার/ব্যাকগ্রাউন্ড অপশন ছবি দেখিয়ে বাছাই করাতে হবে।'},
   {kind:'নিয়ম',text:'গ্রাম গল্পের ভয়েস: উষ্ণ মিষ্টি মেয়ের বাংলা ভয়েসওভার + চরিত্র অনুযায়ী সংলাপ ভয়েস (বউ/মা মেয়ে, স্বামী/বাবা ছেলে, দাদু বুড়ো, বাচ্চা বাচ্চা)। ভিডিওতে কোনো ক্যাপশন/সাবটাইটেল নয়, স্পষ্ট করে চাইলেই কেবল। রেফারেন্স চ্যানেলের ক্যারেক্টার/আর্ট/ভয়েস/গল্প হুবহু কপি নয়, একই ধরনের নিজের বদলানো কাজ।'},
@@ -63,7 +65,7 @@ export function relevantNotes(mem,query,limit=8){
   const q=words(query);
   return mem.notes.map((n,i)=>{let s=0;for(const w of words(n.text))if(q.has(w))s++;
     return {n,s:s*10+(n.kind==='নিয়ম'?3:0)-i/1000};})
-    .sort((a,b)=>b.s-a.s).slice(0,limit).map(x=>x.n);
+    .filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,limit).map(x=>x.n);
 }
 export function memoryPrompt(mem,query){
   const rel=relevantNotes(mem,query);

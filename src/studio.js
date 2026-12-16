@@ -10,6 +10,10 @@
 import {imageUrl} from './media.js';
 import {correctBengali,correctTitle} from './spell.js';
 import {TIMEOUTS,withTimeout,mapLimit,isCancelled,sceneCountForRequest} from './pipeline.js';
+import {perSecondBeats,planPerSecond,frameStatsFromPixels,checkFrame,
+  summarizeFrameQa,extractReferenceStyle,bnNum} from './secondPlan.js';
+export {perSecondBeats,planPerSecond,frameStatsFromPixels,checkFrame,
+  summarizeFrameQa,extractReferenceStyle} from './secondPlan.js';
 
 export const CHARACTERS=[
   {id:'rafik',name:'রফিক',img:'characters/rafik.png'},
@@ -91,6 +95,7 @@ export function villageStoryboardPrompt(q,count=sceneCountForRequest(q)){
     +'গল্প সাজাবে: শুরুতে পরিবার ও সমস্যা, মাঝখানে ঘটনা/ভুল বোঝাবুঝি/আবেগ, শেষে নৈতিক শিক্ষা বা মন ভালো করা মোড়। ব্যবহারকারীর গল্প/বিষয় থাকলে সেটাই রাখবে, না থাকলে গ্রামের পরিবারের ছোট মৌলিক গল্প বানাবে।\n'
     +'সব বাংলা লাইন (title/narration/dialogue) শুদ্ধ বানানে লিখবে: হইছে নয় হয়েছে, করতেছে নয় করছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার, কারণ/সাধারণ/বিশেষ/পরীক্ষা ঠিক বানানে।\n'
     +'গঠন: প্রথম দৃশ্য পরিচিতি (গ্রাম ও পরিবার), মাঝে সমস্যা/ঘটনা/আবেগ ধাপে ধাপে, শেষ দৃশ্য নৈতিক শিক্ষা ও মন ভালো করা সমাপ্তি। প্রতিটা দৃশ্য প্রায় ১০ সেকেন্ড: narration+dialogue মিলিয়ে ২২-২৮টা বাংলা শব্দ, যাতে ভয়েস দৃশ্যের সময়েই শেষ হয়।'
+    +'প্রতিটা দৃশ্য ১০ সেকেন্ড = ১০টা এক-সেকেন্ডের বিট: পরিচালক এজেন্ট প্রতি সেকেন্ডের মুভমেন্ট ঠিক করবে (চোখের পলক, মাথা হেলানো, হাতের ছোট নড়া, এক পা এগোনো, মুখ খোলা-বন্ধ, হাসি) — এক সেকেন্ডও বাদ নয়। '
     +'প্রতিটা দৃশ্য: {"title":"","location":"গ্রামের বাড়ি ও উঠান/পুকুর ঘাট/ধানক্ষেত/রান্নাঘর/বাজার/নদী পাড় থেকে একটা","description":"দৃশ্যে কী হচ্ছে","narration":"উষ্ণ মেয়ের ভয়েসওভারে বলার বাংলা লাইন","dialogue":"চরিত্রের বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","speaker":"কে বলছে (বউ/মা/স্বামী/বাবা/দাদু/বাচ্চা)","action":"হাঁটে/কথা বলে/বসে/রান্না করে"}। ঠিক '+count+'টা দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q;
 }
 
@@ -281,6 +286,21 @@ const loadImg=(src,timeoutMs=TIMEOUTS.imageScene)=>new Promise(res=>{
   const finish=v=>{if(!done){done=true;clearTimeout(timer);res(v)}};
   const timer=setTimeout(()=>finish(null),timeoutMs); // slow image gen -> drawn fallback
   im.onload=()=>finish(im.naturalWidth>0&&im.naturalHeight>0?im:null);im.onerror=()=>finish(null);im.src=src;});
+async function loadImgBlob(src,timeoutMs=TIMEOUTS.imageScene){
+  if(!src)return null;
+  if(String(src).startsWith('data:')||String(src).startsWith('blob:'))
+    return loadImg(src,timeoutMs);
+  try{
+    const r=await fetch(src,{signal:AbortSignal.timeout(timeoutMs)});
+    if(!r.ok)return loadImg(src,timeoutMs);
+    const blob=await r.blob();
+    if(!/^image\//.test(blob.type||''))return loadImg(src,timeoutMs);
+    const url=URL.createObjectURL(blob);
+    const img=await loadImg(url,timeoutMs);
+    if(img)img._objUrl=url;else URL.revokeObjectURL(url);
+    return img;
+  }catch{return loadImg(src,timeoutMs)}
+}
 function wrap(ctx,text,x,y,maxW,lh,maxLines=3){
   const words=String(text||'').split(/\s+/);const lines=[];let line='';
   for(const w of words){const t=line?line+' '+w:w;
@@ -443,7 +463,7 @@ function limb(ctx,x,y,len,ang,w,color){
   return [x+Math.sin(ang)*len,y+Math.cos(ang)*len];
 }
 // x = centre, ground = feet y, h = height. t seconds in scene.
-export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,flip=false}){
+export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,flip=false,beat=null}){
   const kind=puppetKind(name);
   const [main,accent]=PUPPET_COLORS[name]||['#2e7d5b','#f4c542'];
   const skin='#f2c79b',dark='#263238';
@@ -500,12 +520,13 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   if(act==='wave')aR=2.6+Math.sin(t*9)*0.45;
   if(act==='eat')aR=2.15+Math.sin(t*3.2)*0.35;
   if(talking&&act==='talk'){aR=-0.7+Math.sin(t*6)*0.35;aL=0.55+Math.cos(t*6)*0.3}
+  if(beat){aR+=beat.armBoost*0.4;aL-=beat.armBoost*0.25}
   const handL=limb(ctx,x-h*0.14,shoulderY+h*0.03,armLen,aL,armW,main);
   const handR=limb(ctx,x+h*0.14,shoulderY+h*0.03,armLen,aR,armW,main);
   ctx.fillStyle=skin;
   for(const hd of [handL,handR]){ctx.beginPath();ctx.arc(hd[0],hd[1],h*0.04,0,7);ctx.fill()}
   // head (separate, bob + tilt)
-  ctx.save();ctx.translate(x,headY);ctx.rotate(Math.sin(t*(talking?4:1.8))*0.05);
+  ctx.save();ctx.translate(x,headY);ctx.rotate(Math.sin(t*(talking?4:1.8))*0.05+(beat?beat.headTilt:0));
   if(kind==='female'){ // hijab around face, face+hands visible, no flower
     ctx.fillStyle=accent;ctx.beginPath();ctx.arc(0,headR*0.12,headR*1.28,0,7);ctx.fill();
     ctx.fillStyle=main;ctx.beginPath();ctx.arc(0,-headR*0.18,headR*1.22,Math.PI,0);ctx.fill();
@@ -519,7 +540,7 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   if(kind==='old'){ctx.fillStyle='#f8fafc';ctx.beginPath(); // beard
     ctx.ellipse(0,headR*0.72,headR*0.72,headR*0.62,0,0,Math.PI);ctx.fill()}
   // eyes + blink
-  const blink=(t%3.4)>3.22;
+  const blink=beat?beat.blink&&(t%1)<0.16:(t%3.4)>3.22;
   ctx.fillStyle=dark;
   for(const ex of [-0.36,0.36]){
     if(blink)ctx.fillRect(headR*ex-headR*0.11,-headR*0.05,headR*0.22,headR*0.045);
@@ -535,24 +556,66 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   ctx.beginPath();ctx.moveTo(0,headR*0.02);ctx.lineTo(headR*0.08,headR*0.2);ctx.stroke();
   // mouth: opens/closes while talking (lip movement)
   const open=talking?Math.abs(Math.sin(t*11))*headR*0.34+headR*0.05:headR*0.05;
+  const smile=beat&&/হাসি|খুশি|স্নেহ/.test(beat.expression||'');
   ctx.fillStyle='#8d3b3b';ctx.beginPath();
-  ctx.ellipse(0,headR*0.42,headR*0.3,open,0,0,7);ctx.fill();
+  ctx.ellipse(0,headR*0.42,headR*(smile?0.42:0.3),open,0,0,7);ctx.fill();
   ctx.restore();
   ctx.restore();
 }
 
 // scenes: [{title,text/dialogue,character(name),action,hue,bgPrompt,seconds}]
 // One frame: rich background + big expressive puppets centre frame.
+// Small living detail for THIS second (director beat): leaves, birds,
+// pond ripples, butterfly... so no two seconds look identical.
+function drawSecondDetail(ctx,W,H,beat,t){
+  if(!beat)return;
+  ctx.save();
+  const k=beat.sceneSecond||1;
+  if(/পাখি/.test(beat.bgDetail)){
+    ctx.strokeStyle='rgba(38,50,56,.8)';ctx.lineWidth=2;
+    for(let j=0;j<3;j++){const bx=W*((t*0.05+j*0.13+k*0.02)%1),by=H*(0.12+j*0.05)+Math.sin(t*6+j)*4;
+      ctx.beginPath();ctx.moveTo(bx-8,by);ctx.quadraticCurveTo(bx,by-6,bx+2,by);
+      ctx.quadraticCurveTo(bx+6,by-6,bx+12,by);ctx.stroke()}
+  }else if(/প্রজাপতি/.test(beat.bgDetail)){
+    const bx=W*(0.25+0.1*Math.sin(t*1.4+k)),by=H*(0.45+0.08*Math.cos(t*2.1));
+    ctx.fillStyle='#ff8fab';
+    for(const d of [-1,1]){ctx.beginPath();
+      ctx.ellipse(bx+d*7,by,8,5,d*0.6+Math.sin(t*14)*0.3,0,7);ctx.fill()}
+  }else if(/ঢেউ/.test(beat.bgDetail)){
+    ctx.strokeStyle='rgba(255,255,255,.8)';ctx.lineWidth=2;
+    for(let j=0;j<3;j++){ctx.beginPath();
+      ctx.ellipse(W*0.8,H*0.9,W*(0.05+0.03*((t+j*0.33)%1)),H*0.018,0,0.2,Math.PI-0.2);ctx.stroke()}
+  }else if(/পাতা|ফুল|ছায়া/.test(beat.bgDetail)){
+    ctx.fillStyle='rgba(76,175,80,.85)';
+    for(let j=0;j<8;j++){const lx=W*((j*0.13+k*0.017)%1),
+      ly=H*(0.25+((j*37+k*11)%40)/100)+Math.sin(t*3+j)*5;
+      ctx.beginPath();ctx.ellipse(lx,ly,7,3.5,j+t,0,7);ctx.fill()}
+  }else if(/ধোঁয়া/.test(beat.bgDetail)){
+    ctx.fillStyle='rgba(255,255,255,.55)';
+    for(let j=0;j<4;j++){ctx.beginPath();
+      ctx.arc(W*0.16+Math.sin(t+j)*6,H*(0.42-j*0.07-((t*0.03)%0.05)),8+j*5,0,7);ctx.fill()}
+  }else if(/হাঁস/.test(beat.bgDetail)){
+    const hx=W*(0.72+0.08*Math.sin(t*0.8+k));
+    ctx.fillStyle='#ffffff';ctx.beginPath();ctx.ellipse(hx,H*0.9,W*0.028,H*0.02,0,0,7);ctx.fill();
+    ctx.fillStyle='#ffb300';ctx.beginPath();ctx.arc(hx+W*0.03,H*0.885,H*0.012,0,7);ctx.fill();
+  }else{ // রোদের ঝিলিক / মেঘ
+    ctx.fillStyle='rgba(255,235,150,.5)';
+    ctx.beginPath();ctx.arc(W*0.85,H*0.16,H*(0.09+0.015*Math.sin(t*4+k)),0,7);ctx.fill();
+  }
+  ctx.restore();
+}
 function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
   const p=Math.min(1,t/Math.max(1,s.seconds||10));
-  drawBackground(ctx,W,H,s,forceDrawn?null:s.bg,p,s.camera||'pan-zoom');
+  const beat=s.beats?.[Math.min(s.beats.length-1,Math.floor(t))]||null;
+  drawBackground(ctx,W,H,s,forceDrawn?null:s.bg,p,beat?.camera||s.camera||'pan-zoom');
+  drawSecondDetail(ctx,W,H,beat,t);
   // studio placements: every character at its own x/size/flip/action
   if(Array.isArray(s.characters)&&s.characters.length){
     const slide=s.transition==='slide'&&t<0.6?(0.6-t)*W*0.5:0;
     s.characters.forEach((c,j)=>{
       const act=c.action||s.action||'talk';
       const moving=act==='walk'||act==='run';
-      const cx=W*(c.x??0.4)+slide+(moving?(p-0.5)*W*0.18:0);
+      const cx=W*(c.x??0.4)+slide+(moving?(p-0.5)*W*0.18:(beat?beat.step*W:0));
       const img=!forceDrawn&&s.charImgs?.[j];
       if(img){
         let chH=H*(c.size||0.75),chW=chH*img.width/img.height;
@@ -560,14 +623,14 @@ function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
         const bob=Math.abs(Math.sin(t*(moving?7:3)+j))*H*0.018,gy=H*0.96;
         ctx.save();if(c.flip){ctx.translate(cx*2,0);ctx.scale(-1,1)}
         ctx.drawImage(img,0,img.height*0.34,img.width,img.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
-        ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4+j)*0.04);
+        ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4+j)*0.04+(j===0&&beat?beat.headTilt:0));
         ctx.drawImage(img,0,0,img.width,img.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
         ctx.restore();
         if(j===0&&(s.dialogue||s.narration)){ctx.fillStyle='#8d3b3b';ctx.beginPath();
           ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
       }else{
         drawPuppet(ctx,{name:c.name,x:cx,ground:H*0.96,h:H*(c.size||0.75),
-          t:t+j*0.7,action:act,flip:!!c.flip,
+          t:t+j*0.7,action:act,flip:!!c.flip,beat:j===0?beat:null,
           talking:j===0&&!!(s.dialogue||s.narration||s.text)});
       }
     });
@@ -579,20 +642,20 @@ function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
   const act=actionKind(s.action);
   const moving=act==='walk'||act==='run';
   const talking=!!(s.dialogue||s.narration||s.text);
-  const cx=moving?W*(0.2+0.34*p):W*0.37;
+  const cx=moving?W*(0.2+0.34*p):W*0.37+(beat?beat.step*W:0);
   if(s.ch&&!forceDrawn){
     let chH=H*0.78,chW=chH*s.ch.width/s.ch.height;
     if(chW>W*0.46){chW=W*0.46;chH=chW*s.ch.height/s.ch.width}
     const bob=Math.abs(Math.sin(t*(moving?7:3)))*H*0.018;
     const gy=H*0.96;
     ctx.drawImage(s.ch,0,s.ch.height*0.34,s.ch.width,s.ch.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
-    ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4)*0.04);
+    ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4)*0.04+(beat?beat.headTilt:0));
     ctx.drawImage(s.ch,0,0,s.ch.width,s.ch.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
     if(talking){ctx.fillStyle='#8d3b3b';ctx.beginPath();
       ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
   }else{
     drawPuppet(ctx,{name:names[0],x:cx,ground:H*0.96,h:H*0.78,t,
-      action:s.action,talking});
+      action:s.action,talking,beat});
   }
   if(s.listenerImg&&!forceDrawn){
     const img=s.listenerImg;let lh=H*0.72,lw=lh*img.width/img.height;
@@ -700,33 +763,35 @@ export function startSfx(actx,dest,id='none',seconds=10){
 // style), animator rigs them (head/body split + mouth), QA checks.
 // Crude preset puppets are ONLY last fallback when generation fails.
 const charCache=new Map();
-export function characterDesignPrompt(name){
+export function characterDesignPrompt(name,referenceStyle=null){
   const kind=puppetKind(name);
   const who=kind==='female'?'young Bengali village woman wearing colourful hijab and salwar kameez, face and hands visible, no flower on head'
     :kind==='old'?'elderly Bengali village grandfather, white beard, white topi cap, panjabi'
     :kind==='child'?'Bengali village child in colourful clothes, topi cap'
     :'young Bengali village man wearing panjabi and topi cap';
+  const ref=referenceStyle?.prompt_en||extractReferenceStyle([]).prompt_en;
   return `full body 2D cartoon character design sheet, ${who}, named ${name}, `+
     `standing pose facing camera, arms slightly away from body, big expressive eyes, `+
+    ref+', '+
     `flat colourful Bengali cartoon story style, clean outlines, plain solid white background, `+
     `single character only, no text, no watermark, no other people`;
 }
-export async function designCharacter(name,{timeoutMs=25000,onProgress}={}){
-  const key=String(name||'রফিক');
+export async function designCharacter(name,{timeoutMs=25000,onProgress,referenceStyle=null}={}){
+  const key=String(name||'রফিক')+'|'+(referenceStyle?.signature||'village-default');
   if(charCache.has(key))return charCache.get(key);
   try{
-    const saved=JSON.parse(localStorage.getItem('acb.characters.v1')||'{}');
+    const saved=JSON.parse(localStorage.getItem('acb.characters.v2')||'{}');
     if(saved[key]){const img=await loadImg(saved[key],8000);
       if(img){charCache.set(key,img);return img}}
   }catch{}
   for(let attempt=0;attempt<3;attempt++){
-    onProgress?.(`🎭 ক্যারেক্টার ডিজাইনার এজেন্ট "${key}" ক্যারেক্টার বানাচ্ছে… (চেষ্টা ${attempt+1}/৩)`);
-    const url=imageUrl(characterDesignPrompt(key)+(attempt?`, variation ${attempt+1}, different colours`:''),512,768);
+    onProgress?.(`🎭 ক্যারেক্টার ডিজাইনার এজেন্ট রেফারেন্স ডিজাইনে "${String(name||'রফিক')}" ক্যারেক্টার বানাচ্ছে… (চেষ্টা ${attempt+1}/৩)`);
+    const url=imageUrl(characterDesignPrompt(String(name||'রফিক'),referenceStyle)+(attempt?`, variation ${attempt+1}, different colours`:''),512,768);
     const img=await loadValidatedBg(url,512,768,timeoutMs);
     if(img){
       charCache.set(key,img);
-      try{const saved=JSON.parse(localStorage.getItem('acb.characters.v1')||'{}');
-        saved[key]=url;localStorage.setItem('acb.characters.v1',JSON.stringify(saved))}catch{}
+      try{const saved=JSON.parse(localStorage.getItem('acb.characters.v2')||'{}');
+        saved[key]=url;localStorage.setItem('acb.characters.v2',JSON.stringify(saved))}catch{}
       return img;
     }
   }
@@ -734,25 +799,51 @@ export async function designCharacter(name,{timeoutMs=25000,onProgress}={}){
 }
 // QA agent: checks duration, scenes, backgrounds, character source.
 export function qaVideo({targetSeconds,actualSeconds,scenesRendered,sceneCount,
-  bgRejected=0,characterSource='ai'}={}){
+  bgRejected=0,characterSource='ai',frameQa=null}={}){
   const problems=[];
   if(targetSeconds&&actualSeconds<targetSeconds*0.95)
     problems.push('দৈর্ঘ্য কম: চাওয়া '+targetSeconds+' সেকেন্ড, হয়েছে '+actualSeconds+' সেকেন্ড');
   if(scenesRendered<sceneCount)
     problems.push('সব দৃশ্য হয়নি: '+scenesRendered+'/'+sceneCount);
-  return {ok:!problems.length,problems,bgRejected,characterSource,
-    report_bn:problems.length
-      ?'🔍 QA এজেন্ট: সমস্যা পেয়েছি — '+problems.join('; ')
+  if(frameQa&&!frameQa.complete)
+    problems.push('সব সেকেন্ডের ফ্রেম যাচাই হয়নি: '+frameQa.checked+'/'+frameQa.total);
+  if(frameQa?.failedSeconds?.length)
+    problems.push(frameQa.failedSeconds.length+' সেকেন্ডের ফ্রেমে সমস্যা');
+  return {ok:!problems.length,problems,bgRejected,characterSource,frameQa,
+    report_bn:(problems.length
+      ?'🔍 QA এজেন্ট: সমস্যা পেয়েছি — '+problems.join('; ')+'। '
       :'🔍 QA এজেন্ট: যাচাই ঠিক আছে — দৈর্ঘ্য '+actualSeconds+' সেকেন্ড, '+
        scenesRendered+'/'+sceneCount+' দৃশ্য, ক্যারেক্টার '+
        (characterSource==='ai'?'এজেন্টের বানানো':'আঁকা (AI ব্যস্ত ছিল)')+
-       (bgRejected?', '+bgRejected+'টা খারাপ ব্যাকগ্রাউন্ড বাতিল করা হয়েছে':'')+'।'};
+       (bgRejected?', '+bgRejected+'টা খারাপ ব্যাকগ্রাউন্ড বাতিল করা হয়েছে':'')+'। ')+
+       (frameQa?frameQa.report_bn:'')};
 }
 
 // Chunked render (6 scenes/batch: images+voice loaded, rendered, freed)
 // so long videos (minutes) don't OOM a 3GB phone. Exact target duration:
 // scene seconds are fixed; long voice is sped up slightly to fit.
-export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,preset=VOICE_PRESETS[0],captions=false,onProgress,signal,maxScenes=6,targetSeconds=null,music='none',musicVolume=0.35}={}){
+export async function renderScenesVideo(scenes,opts={}){
+  const r=await renderScenesVideoOnce(scenes,opts);
+  // Frame QA failed on some seconds -> re-render those scenes once in
+  // safe mode (drawn background + puppet, no generated images) and keep
+  // whichever render passes more seconds. Never silently ship bad frames.
+  if(r.qa?.frameQa?.failedSeconds?.length&&!opts._qaRetried){
+    opts.onProgress?.('🔍 QA এজেন্ট: '+bnNum(r.qa.frameQa.failedSeconds.length)+
+      ' সেকেন্ডের ফ্রেমে সমস্যা — ওই দৃশ্যগুলো আবার বানাচ্ছি…');
+    const safe=new Set(r.qa.frameQa.failedScenes);
+    const retryScenes=(scenes||[]).map((sc,i)=>safe.has(i)
+      ?{...sc,_forceDrawn:true,bgImg:'',bgPrompt:'',characterImg:'',
+        characters:Array.isArray(sc.characters)
+          ?sc.characters.map(c=>({...c,img:''})):sc.characters}
+      :sc);
+    try{
+      const r2=await renderScenesVideoOnce(retryScenes,{...opts,_qaRetried:true});
+      if((r2.qa?.frameQa?.passed||0)>=(r.qa.frameQa.passed||0))return r2;
+    }catch{/* keep first render, QA report stays honest */}
+  }
+  return r;
+}
+async function renderScenesVideoOnce(scenes,{aspect='16:9',voiceover=true,preset=VOICE_PRESETS[0],captions=false,onProgress,signal,maxScenes=6,targetSeconds=null,music='none',musicVolume=0.35,referenceStyle=null}={}){
   signal?.throwIfCancelled?.();
   const [W,H]=aspect==='9:16'?[480,854]:aspect==='1:1'?[640,640]:[854,480];
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
@@ -785,6 +876,13 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
     narration:correctBengali(s.narration||''),dialogue:correctBengali(s.dialogue||''),
     seconds:perScene||Math.max(2,Number(s.seconds)||10)}));
   const total=list.reduce((a,s)=>a+s.seconds,0);
+  // 🎬 Director agent: one beat for EVERY second, none skipped.
+  const plan=planPerSecond(list);
+  list=list.map((s,i)=>({...s,
+    beats:plan.beats.filter(b=>b.sceneIndex===i)}));
+  onProgress?.(plan.report_bn);
+  if(referenceStyle)onProgress?.('🎭 '+referenceStyle.summary_bn+
+    ' — ক্যারেক্টার ওই ডিজাইনেই বানানো হবে (নিজের বদলানো চেহারা)।');
   if(total>90)onProgress?.('⏳ বড় ভিডিও ('+Math.round(total/60)+' মিনিট) — রেন্ডারে প্রায় '+
     Math.ceil(total/60)+' মিনিট লাগতে পারে, স্ক্রিন অন রাখুন, মাঝে মাঝে অগ্রগতি দেখা যাবে');
   let actx=null,dest=null;
@@ -793,6 +891,20 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
   }catch{actx=null}}
   const {rec,done,mime,ext}=recorderFor(canvas,dest?.stream);
   let poster='',elapsed=0,started=false,stopMusic=()=>{},recordStartedAt=0,scenesRendered=0,bgRejected=0,characterSource='puppet';
+  // 🔍 Frame QA: sample + check a frame EVERY second, none skipped.
+  const frameSamples=[];let prevFrameStats=null;
+  const qaCanvas=document.createElement('canvas');qaCanvas.width=96;qaCanvas.height=54;
+  const qaCtx=qaCanvas.getContext('2d',{willReadFrequently:true});
+  const sampleFrame=(globalSecond,sceneIndex)=>{
+    let stats=null;
+    try{
+      qaCtx.drawImage(canvas,0,0,96,54);
+      stats=frameStatsFromPixels(qaCtx.getImageData(0,0,96,54).data,96,54);
+    }catch{stats=null}
+    const chk=checkFrame(stats,prevFrameStats);
+    if(stats)prevFrameStats=stats;
+    frameSamples.push({second:globalSecond,sceneIndex,...chk});
+  };
   const BATCH=6;
   try{
     // 🎭 Character designer agent creates the characters (AI, validated).
@@ -802,7 +914,7 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
         s.listener||'সুমি']))].slice(0,4);
       const designed={};
       await Promise.all(names.map(async nm=>{
-        designed[nm]=await designCharacter(nm,{onProgress});}));
+        designed[nm]=await designCharacter(nm,{onProgress,referenceStyle});}));
       let anyAi=false;
       for(const s of list){
         if(designed[s.character||'রফিক']){s._designedMain=designed[s.character||'রফিক'];anyAi=true}
@@ -819,13 +931,17 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
       await Promise.all(batch.map(async s=>{
         signal?.throwIfCancelled?.();
         const [bg,ch]=await Promise.all([
-          s.bgImg?loadImg(s.bgImg,TIMEOUTS.imageScene)
+          s._forceDrawn?null
+            :s.bgImg?loadImgBlob(s.bgImg,TIMEOUTS.imageScene)
             :s.bgPrompt?loadValidatedBg(imageUrl(s.bgPrompt+' , no text, no watermark, no people, no words',W,H),W,H,TIMEOUTS.imageScene):null,
-          s.characterImg?loadImg(s.characterImg,TIMEOUTS.imageScene):null]);
-        s.bg=bg;if(s.bgPrompt&&!bg)bgRejected++;s.ch=ch||s._designedMain||null;s.listenerImg=s._designedListener||null;
+          s._forceDrawn?null
+            :s.characterImg?loadImgBlob(s.characterImg,TIMEOUTS.imageScene):null]);
+        s.bg=bg;if(s.bgPrompt&&!bg&&!s._forceDrawn)bgRejected++;
+        s.ch=s._forceDrawn?null:(ch||s._designedMain||null);
+        s.listenerImg=s._forceDrawn?null:(s._designedListener||null);
         if(Array.isArray(s.characters))
           s.charImgs=await Promise.all(s.characters.map(c=>
-            c.img?loadImg(c.img,TIMEOUTS.imageScene):null));
+            c.img&&!s._forceDrawn?loadImgBlob(c.img,TIMEOUTS.imageScene):null));
       }));
       let buffers=[];
       if(actx&&voiceover){
@@ -870,14 +986,28 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
         if(rec.state==='inactive')
           throw new Error('রেকর্ডিং মাঝপথে বন্ধ হয়ে গেছে — আবার চেষ্টা করুন, স্ক্রিন অন রাখুন');
         const t0=performance.now();
+        let sampledSecond=-1;
         for(;;){
           if(signal?.cancelled){try{rec.stop()}catch{} signal.throwIfCancelled();}
           const t=(performance.now()-t0)/1000;
           if(t>=s.seconds)break;
           drawSceneFrame(ctx,W,H,s,i,t,captions);
+          // one QA frame per second of this scene (mid-second frame)
+          const secInScene=Math.floor(t);
+          if(secInScene!==sampledSecond&&t-secInScene>=0.45){
+            sampledSecond=secInScene;
+            sampleFrame(Math.round(elapsed)+secInScene+1,i);
+            onProgress?.('🔍 ফ্রেম QA: '+bnNum(frameSamples.length)+'/'+
+              bnNum(Math.round(total))+' সেকেন্ড যাচাই হয়েছে…');
+          }
           if(Math.floor(t*2)!==Math.floor((t-0.02)*2))
             onProgress?.(`🎬 ভিডিও রেন্ডার হচ্ছে… ${Math.min(99,Math.round((elapsed+t)/total*100))}% (দৃশ্য ${i+1}/${list.length}, মোট ${Math.round(total)} সেকেন্ড, স্ক্রিন অন রাখুন)`);
           await raf();
+        }
+        // never skip a second: sample any second the loop jumped over
+        for(let k=sampledSecond+1;k<Math.round(s.seconds);k++){
+          drawSceneFrame(ctx,W,H,s,i,k+0.5,captions);
+          sampleFrame(Math.round(elapsed)+k+1,i);
         }
         elapsed+=s.seconds;scenesRendered++;stopSfx();
       }
@@ -899,13 +1029,14 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
   const actualSeconds=Math.round(measured>0?measured:wallSeconds);
   if(scenesRendered<list.length)
     throw new Error('সব দৃশ্য রেন্ডার হয়নি ('+scenesRendered+'/'+list.length+') — আবার চেষ্টা করুন');
+  const frameQa=summarizeFrameQa(frameSamples,Math.round(total));
   const qa=qaVideo({targetSeconds,actualSeconds,scenesRendered,
-    sceneCount:list.length,bgRejected,characterSource});
+    sceneCount:list.length,bgRejected,characterSource,frameQa});
   onProgress?.(qa.report_bn);
   return {url:URL.createObjectURL(blob),blob,poster,mime,ext,
     fileName:videoFileName(mime),seconds:actualSeconds,
     actualSeconds,plannedSeconds:Math.round(total),
-    scenesRendered,sceneCount:list.length,qa,characterSource,bgRejected,
+    scenesRendered,sceneCount:list.length,qa,frameQa,perSecondPlan:plan,characterSource,bgRejected,
     durationOk:!targetSeconds||actualSeconds>=targetSeconds*0.95};
 }
 // Long videos: LLM may return fewer scenes than minutes*6. Expand with
@@ -1035,7 +1166,8 @@ export function parseStoryboard(text,fallbackScenes,count=6){
       narration:correctBengali(x.narration||''),dialogue:correctBengali(x.dialogue||x.text||''),
       location:String(x.location||''),speaker:String(x.speaker||x.character||''),
       character:String(x.character||CHARACTERS[i%10].name),
-      action:String(x.action||'কথা বলে'),hue:110+i*14,seconds:10}));
+      action:String(x.action||'কথা বলে'),hue:110+i*14,seconds:10,
+      beats:Array.isArray(x.beats)?x.beats:undefined}));
     if(scenes.length)return applyVillageStyle(scenes);
   }catch{}
   return fallbackScenes;

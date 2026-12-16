@@ -1,6 +1,7 @@
 // Free LLM rotation — no key needed by default. Server providers (keys in Cloudflare) auto-join.
 import {SERVER_PROVIDERS} from './providers.js';
 import {BENGALI_RULES,LANGUAGE_RULES,correctBengali,cleanBengaliAnswer,detectMixedLanguage,isBengaliText,wantsEnglish,needsProofread} from './spell.js';
+import {VIDEO_SOP_BN} from './sop.js';
 export {BENGALI_RULES,LANGUAGE_RULES,correctBengali,cleanBengaliAnswer};
 export {SERVER_PROVIDERS};
 export const LLM_PROXY='https://ai-chat-llm.mdrabbekhan00.workers.dev';
@@ -71,7 +72,7 @@ export const KEY_PROVIDERS = {
   ai21:{label:'AI21',url:'https://api.ai21.com/studio/v1/chat/completions',keyUrl:'https://studio.ai21.com/account/api-key',models:['jamba-large','jamba-mini']},
   hyperbolic:{label:'Hyperbolic',url:'https://api.hyperbolic.xyz/v1/chat/completions',keyUrl:'https://app.hyperbolic.xyz/settings',models:['meta-llama/Meta-Llama-3.1-405B-Instruct','deepseek-ai/DeepSeek-V3','Qwen/Qwen3-235B-A22B']},
 };
-export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক। ব্যবহারকারী বাংলায় লিখলে উত্তর ১০০% শুদ্ধ বাংলায় দাও — ইংরেজি বাক্য একদম নয় (শুধু নাম/প্রযুক্তিগত শব্দ/কোড/লিংক ছাড়া)। সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+LANGUAGE_RULES+'\n'+BENGALI_RULES;
+export const BASE_SYSTEM='তুমি AI Chat Board-এর সহায়ক এজেন্ট। ভিডিও/কার্টুনের কাজে নিচের SOP পুরোপুরি মানবে — এজেন্টরাই সব তৈরি করবে, ব্যবহারকারী শুধু অর্ডার দেবেন।\n'+VIDEO_SOP_BN+'\n ব্যবহারকারী বাংলায় লিখলে উত্তর ১০০% শুদ্ধ বাংলায় দাও — ইংরেজি বাক্য একদম নয় (শুধু নাম/প্রযুক্তিগত শব্দ/কোড/লিংক ছাড়া)। সহজ, পরিষ্কার, কাজের উত্তর দাও। সব ধরনের প্রশ্নে সাহায্য করো: লেখা, গল্প, পড়াশোনা, ব্যবসা, কোড, পরিকল্পনা। জানা না থাকলে সৎভাবে বলো।\n'+LANGUAGE_RULES+'\n'+BENGALI_RULES;
 async function callOpenAI(url,model,messages,key,system,timeoutMs=60000){
   const SYSUSE=system||BASE_SYSTEM;
   const h={'content-type':'application/json'}; if(key)h.authorization=`Bearer ${key}`;

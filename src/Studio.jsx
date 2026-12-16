@@ -164,7 +164,7 @@ export default function Studio({command,onProjectsChange}){
         signal:token,onProgress:setProgress});
       setResult(r);
       setMsg('✅ ভিডিও তৈরি ('+bn(r.actualSeconds)+' সেকেন্ড, '+
-        r.ext.toUpperCase()+') — নিচে দেখুন ও ডাউনলোড করুন');
+        r.ext.toUpperCase()+') — '+r.qa.report_bn+' নিচে দেখুন ও ডাউনলোড করুন');
     }catch(e){
       setMsg(isCancelled(e)?'⏹ ভিডিও বানানো থামানো হয়েছে':'⚠️ '+e.message);
     }finally{setBusy('');setProgress('');cancelRef.current=null}
