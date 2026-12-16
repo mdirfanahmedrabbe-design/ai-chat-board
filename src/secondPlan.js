@@ -67,6 +67,11 @@ const CAMERAS=['static','pan-right','static','zoom-in','pan-left',
   'static','zoom-in','pan-right','static','zoom-out'];
 function actionOf(scene){
   const a=String(scene?.action||'');
+  if(/মাছ|fish/i.test(a))return 'fishjump';
+  if(/খোঁড়|খুঁড়|dig|কোদাল/i.test(a))return 'dig';
+  if(/লাফ|jump/i.test(a))return 'jump';
+  if(/মুখ\s*ঘোর|ঘুরিয়ে\s*তাক|face\s*turn|তাকায়/i.test(a))return 'faceturn';
+  if(/দাঁড়িয়ে|idle|অপেক্ষা|শ্বাস/i.test(a))return 'idle';
   if(/দৌড়|run/i.test(a))return 'run';
   if(/হাঁট|walk|যায়|আসে|এগো/i.test(a))return 'walk';
   if(/হাত\s*নাড়|wave|বিদায়|সালাম/i.test(a))return 'wave';
@@ -86,6 +91,11 @@ export function perSecondBeats(scene,sceneIndex=0,startSecond=0){
     sit:['বসা','গুছিয়ে বসা','কথা শোনা','মাথা নাড়া','কথা বলা','হাসি','হাতের ভঙ্গি','ভাবা','কথা','শান্ত হাসি'],
     eat:['খাবার তোলা','মুখে দেওয়া','চিবানো','হাসি','আবার তোলা','খাওয়া','পানি খাওয়া','কথা','খাওয়া','তৃপ্ত হাসি'],
     talk:['তাকানো','কথা শুরু','হাতের ভঙ্গি','মাথা হেলানো','কথা','অবাক ভঙ্গি','কথা','হাসি','কথা শেষ','শান্ত তাকানো'],
+    dig:['কোদাল তোলা','মাটিতে কোপ','মাটি তোলা','পাশে ফেলা','আবার কোপ','মাটি ওড়া','কোপ','ঘাম মোছা','কোপ','গর্ত দেখা'],
+    jump:['প্রস্তুতি','হাঁটু ভাঁজ','লাফ','শূন্যে','নামা','পানিতে পড়া','পানি ছিটা','ঢেউ','হাসি','উঠে দাঁড়ানো'],
+    fishjump:['পুকুরে তাকানো','মাছ লাফ','পানি ছিটা','অবাক','মাছ ডুব','ঢেউ','আবার লাফ','হাসি','তাকিয়ে থাকা','শান্ত পুকুর'],
+    faceturn:['সামনে তাকানো','ডানে মুখ ঘোরানো','ডানে তাকানো','অবাক','সামনে ফেরা','বাঁয়ে মুখ ঘোরানো','বাঁয়ে তাকানো','হাসি','সামনে ফেরা','শান্ত তাকানো'],
+    idle:['দাঁড়িয়ে শ্বাস','চোখের পলক','হালকা দোলা','তাকানো','শ্বাস','কাঁধ নড়া','পলক','মৃদু হাসি','শ্বাস','শান্ত দাঁড়ানো'],
   }[act];
   return Array.from({length:seconds},(_,k)=>{
     const p=seconds===1?0.5:k/(seconds-1||1);
@@ -97,6 +107,10 @@ export function perSecondBeats(scene,sceneIndex=0,startSecond=0){
       expression:EXPRESSIONS[(k+sceneIndex*3)%EXPRESSIONS.length],
       mouth:talking?(k%2?'খোলা':'বন্ধ-খোলা'):'বন্ধ',
       blink:k%3===2,headTilt:Math.sin(k*1.3+sceneIndex)*0.09,
+      // FRAME GYAN: face-turn direction + walk-cycle phase per second
+      faceTurn:act==='faceturn'?Math.sin(k*0.9):null,
+      walkPhase:(act==='walk'||act==='run')
+        ?['contact','down','passing','up'][k%4]:null,
       armBoost:Math.sin(k*1.7+sceneIndex)*0.35,
       step:(act==='walk'||act==='run')?(p-0.5)*0.16:Math.sin(k*0.9)*0.008,
       camera:scene?.camera&&scene.camera!=='pan-zoom'
@@ -181,7 +195,7 @@ export function checkFrame(stats,prev=null){
   if(!stats)problems.push('ফ্রেম পড়া যায়নি');
   else{
     if(stats.mean<32||stats.darkFrac>0.72)problems.push('কালো/অন্ধকার ফ্রেম');
-    if(stats.errorCard)problems.push('এরর-ছবি ব্যাকগ্রাউন্ড');
+    if(stats.errorCard)problems.push('ব্যাকগ্রাউন্ড ঠিক হয়নি');
     if(stats.saturation<10)problems.push('রঙহীন/খালি ব্যাকগ্রাউন্ড');
     // characters always have visible face/hands (Muslim rules) -> skin
     // pixels must be present; sky/grass alone must not pass as character

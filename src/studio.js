@@ -11,7 +11,7 @@ import {imageUrl} from './media.js';
 import {autoRig,makeCharacter,saveCharacter,findCharacter,touchCharacter,
   analyzeImageElement,drawRiggedCharacter,prepareRigImage} from './rig.js';
 export {autoRig,makeCharacter,saveCharacter,findCharacter,loadLibrary,
-  drawRiggedCharacter,poseFor,RIG_REPORT_BN} from './rig.js';
+  drawRiggedCharacter,poseFor,drawActionEffects,RIG_REPORT_BN} from './rig.js';
 import {correctBengali,correctTitle} from './spell.js';
 import {TIMEOUTS,withTimeout,mapLimit,isCancelled,sceneCountForRequest} from './pipeline.js';
 import {perSecondBeats,planPerSecond,frameStatsFromPixels,checkFrame,
@@ -100,7 +100,7 @@ export function villageStoryboardPrompt(q,count=sceneCountForRequest(q)){
     +'সব বাংলা লাইন (title/narration/dialogue) শুদ্ধ বানানে লিখবে: হইছে নয় হয়েছে, করতেছে নয় করছে, কিভাবে নয় কীভাবে, ব্যাবহার নয় ব্যবহার, কারণ/সাধারণ/বিশেষ/পরীক্ষা ঠিক বানানে।\n'
     +'গঠন: প্রথম দৃশ্য পরিচিতি (গ্রাম ও পরিবার), মাঝে সমস্যা/ঘটনা/আবেগ ধাপে ধাপে, শেষ দৃশ্য নৈতিক শিক্ষা ও মন ভালো করা সমাপ্তি। প্রতিটা দৃশ্য প্রায় ১০ সেকেন্ড: narration+dialogue মিলিয়ে ২২-২৮টা বাংলা শব্দ, যাতে ভয়েস দৃশ্যের সময়েই শেষ হয়।'
     +'প্রতিটা দৃশ্য ১০ সেকেন্ড = ১০টা এক-সেকেন্ডের বিট: পরিচালক এজেন্ট প্রতি সেকেন্ডের মুভমেন্ট ঠিক করবে (চোখের পলক, মাথা হেলানো, হাতের ছোট নড়া, এক পা এগোনো, মুখ খোলা-বন্ধ, হাসি) — এক সেকেন্ডও বাদ নয়। '
-    +'প্রতিটা দৃশ্য: {"title":"","location":"গ্রামের বাড়ি ও উঠান/পুকুর ঘাট/ধানক্ষেত/রান্নাঘর/বাজার/নদী পাড় থেকে একটা","description":"দৃশ্যে কী হচ্ছে","narration":"উষ্ণ মেয়ের ভয়েসওভারে বলার বাংলা লাইন","dialogue":"চরিত্রের বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","speaker":"কে বলছে (বউ/মা/স্বামী/বাবা/দাদু/বাচ্চা)","action":"হাঁটে/কথা বলে/বসে/রান্না করে"}। ঠিক '+count+'টা দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q;
+    +'প্রতিটা দৃশ্য: {"title":"","location":"গ্রামের বাড়ি ও উঠান/পুকুর ঘাট/ধানক্ষেত/রান্নাঘর/বাজার/নদী পাড় থেকে একটা","description":"দৃশ্যে কী হচ্ছে","narration":"উষ্ণ মেয়ের ভয়েসওভারে বলার বাংলা লাইন","dialogue":"চরিত্রের বাংলা সংলাপ","character":"রফিক/টুনটুনি/সুমি/হাসান/ইমরান/আবদুল/দাদু/সাকিব/বিলাল/ওমর","speaker":"কে বলছে (বউ/মা/স্বামী/বাবা/দাদু/বাচ্চা)","action":"হাঁটে/কথা বলে/বসে/রান্না করে/মুখ ঘোরায়/মাটি খোঁড়ে/লাফ দেয়/মাছ লাফ দেয়/দাঁড়িয়ে থাকে"}। ঠিক '+count+'টা দৃশ্য। শুধু JSON তালিকা।\n\nলেখা: '+q;
 }
 
 // ---------- voice ----------
@@ -453,6 +453,11 @@ export function puppetKind(name){
 }
 export function actionKind(action){
   const a=String(action||'');
+  if(/মাছ|fish/i.test(a))return 'fishjump';
+  if(/খোঁড়|খুঁড়|dig|কোদাল/i.test(a))return 'dig';
+  if(/লাফ|jump/i.test(a))return 'jump';
+  if(/মুখ\s*ঘোর|ঘুরিয়ে\s*তাক|face\s*turn|তাকায়/i.test(a))return 'faceturn';
+  if(/দাঁড়িয়ে|idle|অপেক্ষা|শ্বাস/i.test(a))return 'idle';
   if(/দৌড়|run/i.test(a))return 'run';
   if(/হাঁট|walk|যায়|আসে|এগো/i.test(a))return 'walk';
   if(/হাত\s*নাড়|wave|বিদায়|সালাম/i.test(a))return 'wave';
@@ -474,12 +479,14 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   const act=actionKind(action);
   const moving=act==='walk'||act==='run';
   const speed=act==='run'?11:7;
+  const pose=poseFor(action,t,{talking,beat});
   const swing=moving?Math.sin(t*speed)*0.65:Math.sin(t*2)*0.06;
-  const bob=moving?Math.abs(Math.sin(t*speed))*h*0.025:Math.sin(t*2.2)*h*0.008;
+  const bob=(pose.bob||0)*h-(pose.jumpY||0)*h;
   const sit=act==='sit';
   const hipY=ground-h*(sit?0.34:0.46)-bob;
   const shoulderY=ground-h*(sit?0.62:0.72)-bob;
   const headR=h*0.155;
+  const leanX=(pose.torsoLean||0)*h*0.30;
   const headY=shoulderY-headR*1.05+Math.sin(t*(talking?5:2))*h*0.006;
   const dir=flip?-1:1;
   ctx.save();ctx.translate(x,0);ctx.scale(dir,1);ctx.translate(-x,0);
@@ -502,7 +509,7 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   // body: panjabi / dress trapezoid
   ctx.fillStyle=main;ctx.strokeStyle='rgba(38,50,56,.55)';
   ctx.lineWidth=Math.max(2,h*0.012);ctx.beginPath();
-  ctx.moveTo(x-h*0.16,shoulderY);ctx.lineTo(x+h*0.16,shoulderY);
+  ctx.moveTo(x+leanX-h*0.16*(1+pose.breath*0.03),shoulderY);ctx.lineTo(x+leanX+h*0.16*(1+pose.breath*0.03),shoulderY);
   ctx.lineTo(x+h*(kind==='female'?0.26:0.2),hipY+h*0.06);
   ctx.lineTo(x-h*(kind==='female'?0.26:0.2),hipY+h*0.06);ctx.closePath();
   ctx.fill();ctx.stroke();
@@ -523,14 +530,18 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   let aR=moving?swing:-Math.sin(t*2.4)*0.12-0.15;
   if(act==='wave')aR=2.6+Math.sin(t*9)*0.45;
   if(act==='eat')aR=2.15+Math.sin(t*3.2)*0.35;
+  if(['dig','jump','fishjump','faceturn','idle'].includes(act)){
+    aL=pose.armL;aR=pose.armR;}
   if(talking&&act==='talk'){aR=-0.7+Math.sin(t*6)*0.35;aL=0.55+Math.cos(t*6)*0.3}
   if(beat){aR+=beat.armBoost*0.4;aL-=beat.armBoost*0.25}
-  const handL=limb(ctx,x-h*0.14,shoulderY+h*0.03,armLen,aL,armW,main);
-  const handR=limb(ctx,x+h*0.14,shoulderY+h*0.03,armLen,aR,armW,main);
+  const handL=limb(ctx,x+leanX-h*0.14,shoulderY+h*0.03,armLen,aL,armW,main);
+  const handR=limb(ctx,x+leanX+h*0.14,shoulderY+h*0.03,armLen,aR,armW,main);
   ctx.fillStyle=skin;
   for(const hd of [handL,handR]){ctx.beginPath();ctx.arc(hd[0],hd[1],h*0.04,0,7);ctx.fill()}
   // head (separate, bob + tilt)
-  ctx.save();ctx.translate(x,headY);ctx.rotate(Math.sin(t*(talking?4:1.8))*0.05+(beat?beat.headTilt:0));
+  ctx.save();ctx.translate(x+leanX+(pose.headTurn||0)*headR*0.35,headY);
+  ctx.rotate(Math.sin(t*(talking?4:1.8))*0.05+(beat?beat.headTilt:0));
+  if(pose.headTurn)ctx.scale(1-Math.abs(pose.headTurn)*0.35,1);
   if(kind==='female'){ // hijab around face, face+hands visible, no flower
     ctx.fillStyle=accent;ctx.beginPath();ctx.arc(0,headR*0.12,headR*1.28,0,7);ctx.fill();
     ctx.fillStyle=main;ctx.beginPath();ctx.arc(0,-headR*0.18,headR*1.22,Math.PI,0);ctx.fill();
@@ -546,7 +557,7 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   // eyes + blink
   const blink=beat?beat.blink&&(t%1)<0.16:(t%3.4)>3.22;
   ctx.fillStyle=dark;
-  for(const ex of [-0.36,0.36]){
+  for(const ex of [-0.36+(pose.headTurn||0)*0.22,0.36+(pose.headTurn||0)*0.22]){
     if(blink)ctx.fillRect(headR*ex-headR*0.11,-headR*0.05,headR*0.22,headR*0.045);
     else{ctx.beginPath();ctx.arc(headR*ex,-headR*0.08,headR*0.1,0,7);ctx.fill()}
   }
@@ -564,6 +575,7 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   ctx.fillStyle='#8d3b3b';ctx.beginPath();
   ctx.ellipse(0,headR*0.42,headR*(smile?0.42:0.3),open,0,0,7);ctx.fill();
   ctx.restore();
+  drawActionEffects(ctx,{x,ground,h,t,pose});
   ctx.restore();
 }
 
@@ -1087,7 +1099,7 @@ export function expandScenes(scenes,count){
       text:beats[i%beats.length],
       location:VILLAGE_STYLE.locations[i%VILLAGE_STYLE.locations.length].name_bn,
       bgPrompt:villageBgPrompt({location:VILLAGE_STYLE.locations[i%VILLAGE_STYLE.locations.length].name_bn},i),
-      action:['হাঁটে','কথা বলে','বসে','রান্না করে','হাত নাড়ে'][i%5],seconds:10});
+      action:['হাঁটে','কথা বলে','বসে','রান্না করে','হাত নাড়ে','মুখ ঘোরায়','মাটি খোঁড়ে','দাঁড়িয়ে থাকে'][i%8],seconds:10});
     i++;
   }
   out.push(base[base.length-1]);

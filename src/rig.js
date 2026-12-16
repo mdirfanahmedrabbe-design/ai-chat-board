@@ -183,11 +183,39 @@ export function mergeCharacters(local,cloud,deleted=[]){
     .slice(0,60);
 }
 // ---- pose: joint angles per action (radians, + = swing forward) ----
-export function poseFor(action='talk',t=0,{talking=false,beat=null}={}){
+// FRAME GYAN techniques (v4.6): proper walk-cycle phases
+// (contact/down/passing/up), face turn, digging, jump+splash, idle
+// breathing — agents pick these actions in per-second beats.
+export const RIG_ACTIONS=['হাঁটে','কথা বলে','হাত নাড়ে','বসে','দৌড়ায়','খায়',
+  'মুখ ঘোরায়','মাটি খোঁড়ে','লাফ দেয়','মাছ লাফ দেয়','দাঁড়িয়ে থাকে'];
+export function rigActionKind(action){
   const a=String(action||'');
-  const act=/দৌড়|run/i.test(a)?'run':/হাঁট|walk|যায়|আসে|এগো/i.test(a)?'walk'
-    :/হাত\s*নাড়|wave|বিদায়|সালাম/i.test(a)?'wave'
-    :/বস|sit/i.test(a)?'sit':/খা|eat|রান্না|cook/i.test(a)?'eat':'talk';
+  if(/মাছ|fish/i.test(a))return 'fishjump';
+  if(/খোঁড়|খুঁড়|dig|কোদাল/i.test(a))return 'dig';
+  if(/লাফ|jump/i.test(a))return 'jump';
+  if(/মুখ\s*ঘোর|ঘুরিয়ে\s*তাক|face\s*turn|তাকায়/i.test(a))return 'faceturn';
+  if(/দাঁড়িয়ে|idle|অপেক্ষা|শ্বাস/i.test(a))return 'idle';
+  if(/দৌড়|run/i.test(a))return 'run';
+  if(/হাঁট|walk|যায়|আসে|এগো/i.test(a))return 'walk';
+  if(/হাত\s*নাড়|wave|বিদায়|সালাম/i.test(a))return 'wave';
+  if(/বস|sit/i.test(a))return 'sit';
+  if(/খা|eat|রান্না|cook/i.test(a))return 'eat';
+  return 'talk';
+}
+// One walk cycle = contact -> down -> passing -> up (per leg, offset half
+// cycle). Returns phase names + body height so agents/QA can name them.
+export function walkCycle(t=0,speed=7){
+  const c=((t*speed)/(Math.PI*2))%1, cc=c<0?c+1:c;
+  const name=f=>f<0.25?'contact':f<0.5?'down':f<0.75?'passing':'up';
+  const nameBn=f=>({contact:'পা মাটিতে (contact)',down:'শরীর নামে (down)',
+    passing:'পা পার হয় (passing)',up:'শরীর ওঠে (up)'}[name(f)]);
+  return {cycle:cc,phaseL:name(cc),phaseR:name((cc+0.5)%1),
+    phaseBn:nameBn(cc),
+    // body lowest at down, highest at up — classic walk bob
+    height:Math.sin(cc*Math.PI*4)*0.5+0.5};
+}
+export function poseFor(action='talk',t=0,{talking=false,beat=null}={}){
+  const act=rigActionKind(action);
   const moving=act==='walk'||act==='run';
   const speed=act==='run'?11:7;
   const swing=moving?Math.sin(t*speed)*0.6:0;
@@ -200,6 +228,39 @@ export function poseFor(action='talk',t=0,{talking=false,beat=null}={}){
     crouch:act==='sit'?0.30:0,
     mouthOpen:talking?Math.abs(Math.sin(t*11))*0.9+0.1:0.08,
     blink:beat?!!beat.blink&&(t%1)<0.16:(t%3.4)>3.22};
+  // FRAME GYAN v4.6 fields (all actions get breathing; idle shows it most)
+  const wc=walkCycle(t,speed);
+  pose.walkPhase=wc.phaseL; pose.walkPhaseBn=wc.phaseBn;
+  pose.breath=Math.sin(t*1.9)*0.5+0.5;           // idle breathing 0..1
+  pose.torsoLean=0; pose.headTurn=0; pose.jumpY=0; pose.splash=0;
+  pose.legLiftL=0; pose.legLiftR=0; pose.digCycle=0;
+  if(moving){ // contact/down/passing/up: passing leg lifts, body dips/rises
+    pose.bob=(wc.height*0.030+0.006)*(act==='run'?1.5:1);
+    pose.legLiftL=Math.max(0,Math.sin(t*speed))*0.045;
+    pose.legLiftR=Math.max(0,-Math.sin(t*speed))*0.045;
+    pose.torsoLean=act==='run'?0.14:0.05;
+  }
+  if(act==='idle'||act==='talk')pose.bob=Math.sin(t*1.9)*0.010;
+  if(act==='faceturn'||beat?.faceTurn!=null)
+    pose.headTurn=beat?.faceTurn!=null?clamp(beat.faceTurn,-1,1)
+      :Math.sin(t*1.6);                            // -1 left .. +1 right
+  if(act==='dig'){ // bend, thrust arms down-forward, lift, repeat
+    const d=(t*0.9)%1; pose.digCycle=d;
+    const thrust=Math.sin(d*Math.PI*2);
+    pose.torsoLean=0.42+thrust*0.22; pose.crouch=0.16+Math.max(0,thrust)*0.10;
+    pose.armL=-0.85+thrust*0.55; pose.armR=-0.95+thrust*0.55;
+    pose.legL=0.22; pose.legR=-0.18; pose.headTilt=0.28+thrust*0.10;
+    pose.bob=Math.max(0,-thrust)*0.012;
+  }
+  if(act==='jump'||act==='fishjump'){ // crouch -> airborne -> splash land
+    const d=(t*0.55)%1, air=clamp((d-0.22)/0.5,0,1);
+    pose.jumpY=Math.sin(air*Math.PI)*0.30;
+    pose.crouch=d<0.22?0.26*(d/0.22):d>0.72&&d<0.86?0.20:0.04;
+    pose.armL=pose.jumpY>0.05?2.3:-0.2; pose.armR=pose.jumpY>0.05?2.5:0.2;
+    pose.legL=pose.jumpY>0.05?0.45:0.08; pose.legR=pose.jumpY>0.05?-0.35:-0.08;
+    pose.splash=(d>0.72&&d<0.97)?1-(d-0.72)/0.25:0; // water burst on landing
+    pose.fish=act==='fishjump';
+  }
   if(act==='wave')pose.armR=2.55+Math.sin(t*9)*0.45;
   if(act==='eat')pose.armR=2.0+Math.sin(t*3.2)*0.35;
   if(act==='sit'){pose.legL=1.15;pose.legR=0.95}
@@ -254,22 +315,30 @@ export function drawRiggedCharacter(ctx,img,rig,{x,ground,h,t=0,
   const iw=src.width||img.width,ih=src.height||img.height;
   if(!iw||!ih)return false;
   const pose=poseFor(action,t,{talking,beat});
-  const w=h*iw/ih, top=ground-h*(1-pose.crouch)+pose.bob*h;
+  const w=h*iw/ih, top=ground-h*(1-pose.crouch)+pose.bob*h-(pose.jumpY||0)*h;
   const px=u=>x-w/2+u*w, py=v=>top+v*h*(1-pose.crouch*0.4);
   ctx.save();
   if(flip){ctx.translate(x*2,0);ctx.scale(-1,1)}
   ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();
   ctx.ellipse(x,ground+h*0.015,h*0.24,h*0.035,0,0,7);ctx.fill();
   const angles={legL:pose.legL,legR:pose.legR,armL:pose.armL,
-    armR:pose.armR,torso:Math.sin(t*2)*0.015,head:pose.headTilt};
+    armR:pose.armR,torso:Math.sin(t*2)*0.015+(pose.torsoLean||0),
+    head:pose.headTilt+(pose.torsoLean||0)*0.4};
   for(const part of rig.parts){
     const r=part.rect,ang=angles[part.id]||0;
     ctx.save();
     ctx.translate(px(part.pivot.x),py(part.pivot.y));
     ctx.rotate(ang);
+    // face turn: head narrows + shifts toward look direction
+    if(part.id==='head'&&pose.headTurn)
+      ctx.transform(1-Math.abs(pose.headTurn)*0.38,0,pose.headTurn*0.10,1,
+        pose.headTurn*w*0.045,0);
+    // idle breathing: chest/torso gently expands
+    if(part.id==='torso')ctx.scale(1+pose.breath*0.022,1+pose.breath*0.012);
     ctx.translate(-px(part.pivot.x),-py(part.pivot.y));
+    const lift=part.id==='legL'?pose.legLiftL:part.id==='legR'?pose.legLiftR:0;
     ctx.drawImage(src,r.x*iw,r.y*ih,r.w*iw,r.h*ih,
-      px(r.x),py(r.y),r.w*w,r.h*h*(1-pose.crouch*0.4));
+      px(r.x),py(r.y)-(lift||0)*h,r.w*w,r.h*h*(1-pose.crouch*0.4));
     ctx.restore();
   }
   // mouth moves while talking; eyelids blink
@@ -284,9 +353,47 @@ export function drawRiggedCharacter(ctx,img,rig,{x,ground,h,t=0,
     for(const e of [rig.eyeL,rig.eyeR].filter(Boolean))
       ctx.fillRect(px(e.x)-h*0.022,py(e.y)-h*0.012,h*0.044,h*0.024);
   }
+  drawActionEffects(ctx,{x,ground,h,t,pose});
   ctx.restore();
   return true;
 }
+// Splash droplets + ripples (jump landing / fish jump), dirt clods (dig).
+export function drawActionEffects(ctx,{x,ground,h,t=0,pose}={}){
+  if(!pose)return;
+  if(pose.fish){ // fish arcs out of the water beside the character
+    const fx=x+h*0.42,fy=ground-Math.sin(((t*0.55)%1)*Math.PI)*h*0.34;
+    ctx.save();ctx.translate(fx,fy);ctx.rotate(Math.cos(t*3.4)*0.7);
+    ctx.fillStyle='#5db9e8';ctx.beginPath();
+    ctx.ellipse(0,0,h*0.11,h*0.045,0,0,7);ctx.fill();
+    ctx.beginPath();ctx.moveTo(-h*0.10,0);ctx.lineTo(-h*0.17,-h*0.06);
+    ctx.lineTo(-h*0.17,h*0.06);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#123';ctx.beginPath();ctx.arc(h*0.06,-h*0.012,h*0.012,0,7);ctx.fill();
+    ctx.restore();
+  }
+  if(pose.splash>0){
+    const s=pose.splash;
+    ctx.strokeStyle='rgba(90,180,240,'+(0.85*s)+')';ctx.lineWidth=Math.max(2,h*0.008);
+    for(let i=0;i<3;i++){ctx.beginPath();
+      ctx.ellipse(x,ground+h*0.01,h*(0.16+i*0.13)*(1.3-s*0.5),h*0.035,0,0,7);ctx.stroke()}
+    ctx.fillStyle='rgba(140,210,255,'+(0.95*s)+')';
+    for(let i=0;i<14;i++){const a=(i/14)*Math.PI-Math.PI;
+      const d=h*0.30*s*(0.5+((i*37)%10)/14);
+      ctx.beginPath();ctx.arc(x+Math.cos(a)*d,
+        ground-Math.abs(Math.sin(a))*d*0.8-h*0.02,h*0.014,0,7);ctx.fill()}
+  }
+  if(pose.act==='dig'){
+    ctx.fillStyle='#8a5a33';
+    for(let i=0;i<8;i++){const ph=((t*0.9)+i/8)%1;
+      ctx.beginPath();ctx.arc(x+h*0.30+ph*h*0.22,
+        ground-Math.sin(ph*Math.PI)*h*0.16,h*0.016,0,7);ctx.fill()}
+    ctx.fillStyle='#6e4525';ctx.beginPath();
+    ctx.ellipse(x+h*0.34,ground+h*0.008,h*0.13,h*0.03,0,0,7);ctx.fill();
+  }
+}
+export const FRAME_GYAN_REPORT_BN=
+  '🎓 FRAME GYAN কৌশল শেখানো হয়েছে: লেয়ার অর্ডার, walk cycle-এর contact/down/passing/up ধাপ, '+
+  'মুখ ঘোরানো, মাটি খোঁড়া, লাফ ও পানি ছিটা, শ্বাসের মুভমেন্ট, ক্যারেক্টারের অনুপাত (চোখ-নাক-ঠোঁট)। '+
+  'এজেন্টরা প্রতি সেকেন্ডের বিটে এই অ্যাকশনগুলো ব্যবহার করবে।';
 export const RIG_REPORT_BN=
   '🎭 অটো-রিগ: ছবি থেকে মাথা/ঘাড়/কাঁধ/কনুই/কবজি/কোমর/হাঁটু/গোড়ালির জয়েন্ট বসিয়ে '+
   'মাথা-শরীর-হাত-পা আলাদা অংশে ভাগ করা হয়েছে — হাঁটা, কথা (মুখ নড়ে), হাত নাড়া, বসা, দৌড়, খাওয়া সব জয়েন্ট নড়ে। '+
