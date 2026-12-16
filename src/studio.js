@@ -179,6 +179,102 @@ async function voiceBuffer(ctx,text,preset,timeoutMs=TIMEOUTS.voiceScene){
   }catch{return null}
 }
 
+
+// ---- generated-background validation (v4.1) ----
+// Pollinations sometimes returns a "Busy right now" error card (bee +
+// English text + pollinations.ai footer) instead of the requested scene.
+// That must NEVER become a video background. Validate before use:
+// content-type, byte size, aspect, and pixel heuristics (light bottom
+// strip with dark text-like pixels = error card). Reject -> drawn village.
+export function isErrorCardPixels(data,w,h){
+  if(!data||!w||!h)return true;
+  let light=0,dark=0,total=0,satSum=0;
+  const y0=Math.floor(h*0.78); // bottom strip where error text/footer sits
+  for(let y=y0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4,r=data[i],g=data[i+1],b=data[i+2];
+    total++;
+    if(r>215&&g>205&&b>185)light++;
+    if(r<90&&g<90&&b<90)dark++;
+  }
+  // whole-image saturation / flatness
+  let flat=0,n=0;
+  for(let i=0;i<data.length;i+=16){
+    const r=data[i],g=data[i+1],b=data[i+2];
+    satSum+=Math.max(r,g,b)-Math.min(r,g,b);n++;
+    if(Math.abs(r-g)<8&&Math.abs(g-b)<8)flat++;
+  }
+  const lightFrac=total?light/total:0,darkFrac=total?dark/total:0;
+  if(lightFrac>0.55&&darkFrac>0.008)return true; // pale strip + text
+  if(n&&satSum/n<12&&flat/n>0.7)return true;     // grey placeholder
+  return false;
+}
+export function validateBgMeta({type='',size=0,width=0,height=0,wantW=854,wantH=480}={}){
+  if(type&&!/image\//.test(type))return false;
+  if(size&&size<25000)return false;               // error cards are small
+  if(width&&height){
+    if(width<320||height<240)return false;
+    const want=wantW/wantH,got=width/height;
+    if(Math.abs(got-want)/want>0.35)return false; // wrong shape = not ours
+  }
+  return true;
+}
+async function loadValidatedBg(url,W,H,timeoutMs){
+  try{
+    const r=await fetch(url,{signal:AbortSignal.timeout(timeoutMs)});
+    const type=r.headers.get('content-type')||'';
+    if(!r.ok||!/image\//.test(type))return null;
+    const blob=await r.blob();
+    if(!validateBgMeta({type,size:blob.size,wantW:W,wantH:H}))return null;
+    const objUrl=URL.createObjectURL(blob);
+    const img=await loadImg(objUrl,10000);
+    if(!img){URL.revokeObjectURL(objUrl);return null}
+    if(!validateBgMeta({type,size:blob.size,width:img.naturalWidth,
+      height:img.naturalHeight,wantW:W,wantH:H})){URL.revokeObjectURL(objUrl);return null}
+    try{ // pixel check on a small copy
+      const c=document.createElement('canvas');c.width=96;c.height=54;
+      const cx=c.getContext('2d',{willReadFrequently:true});
+      cx.drawImage(img,0,0,96,54);
+      if(isErrorCardPixels(cx.getImageData(0,0,96,54).data,96,54)){
+        URL.revokeObjectURL(objUrl);return null}
+    }catch{/* tainted canvas: meta checks already passed */}
+    img._objUrl=objUrl;
+    return img;
+  }catch{return null}
+}
+// Truthful duration claim: only say "ঠিক X মিনিট" when measured matches.
+export function durationClaimBn(targetSeconds,actualSeconds){
+  const actual=Math.round(actualSeconds||0);
+  if(targetSeconds&&actual>=targetSeconds*0.95&&actual<=targetSeconds*1.08){
+    const mins=targetSeconds/60;
+    return 'ঠিক '+(Number.isInteger(mins)?mins:Math.round(mins*10)/10)+
+      ' মিনিটের ভিডিও বানানো হয়েছে ('+actual+' সেকেন্ড, যাচাই করা)।';
+  }
+  if(targetSeconds)
+    return 'দুঃখিত, '+Math.round(targetSeconds/60)+' মিনিট চেয়েছিলেন কিন্তু আসলে '+
+      actual+' সেকেন্ডের ভিডিও হয়েছে — আবার চেষ্টা করুন, স্ক্রিন অন রাখুন।';
+  return 'ভিডিও হয়েছে '+actual+' সেকেন্ডের (যাচাই করা)।';
+}
+export function measureVideoDuration(blob,timeoutMs=6000){
+  return new Promise(res=>{
+    try{
+      const v=document.createElement('video');
+      const url=URL.createObjectURL(blob);let done=false;
+      const finish=d=>{if(done)return;done=true;URL.revokeObjectURL(url);
+        res(Number.isFinite(d)&&d>0?d:0)};
+      const timer=setTimeout(()=>finish(v.duration),timeoutMs);
+      v.preload='metadata';v.muted=true;
+      v.onloadedmetadata=()=>{
+        if(Number.isFinite(v.duration)&&v.duration>0){clearTimeout(timer);finish(v.duration)}
+        else{v.currentTime=1e7; // WebM: seek to end to reveal duration
+          v.ondurationchange=()=>{if(Number.isFinite(v.duration)&&v.duration>0){
+            clearTimeout(timer);finish(v.duration)}}}
+      };
+      v.onerror=()=>{clearTimeout(timer);finish(0)};
+      v.src=url;
+    }catch{res(0)}
+  });
+}
+
 // ---------- canvas video rendering ----------
 const loadImg=(src,timeoutMs=TIMEOUTS.imageScene)=>new Promise(res=>{
   const im=new Image();im.crossOrigin='anonymous';let done=false;
@@ -216,8 +312,9 @@ function drawBackground(ctx,W,H,scene,img,t,camera='pan-zoom'){
     else if(camera==='zoom-out'){zoom=1.33-t*0.28;panX=0}
     else if(camera==='pan-left'){zoom=1.18;panX=(0.5-t)*W*0.1}
     else if(camera==='pan-right'){zoom=1.18;panX=(t-0.5)*W*0.1}
-    const s=Math.max(W/img.width,H/img.height)*zoom;
-    ctx.drawImage(img,(W-img.width*s)/2+panX,(H-img.height*s)/2,img.width*s,img.height*s);
+    const cropH=img.height*0.88; // crop bottom strip: no footer/text
+    const s=Math.max(W/img.width,H/cropH)*zoom;
+    ctx.drawImage(img,0,0,img.width,cropH,(W-img.width*s)/2+panX,(H-cropH*s)/2,img.width*s,cropH*s);
     return;
   }
   ctx.save();ctx.translate((t-0.5)*W*0.03,0);
@@ -358,7 +455,7 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
   const sit=act==='sit';
   const hipY=ground-h*(sit?0.34:0.46)-bob;
   const shoulderY=ground-h*(sit?0.62:0.72)-bob;
-  const headR=h*0.13;
+  const headR=h*0.155;
   const headY=shoulderY-headR*1.05+Math.sin(t*(talking?5:2))*h*0.006;
   const dir=flip?-1:1;
   ctx.save();ctx.translate(x,0);ctx.scale(dir,1);ctx.translate(-x,0);
@@ -379,11 +476,23 @@ export function drawPuppet(ctx,{name,x,ground,h,t,action='talk',talking=false,fl
     for(const f of [f1,f2]){ctx.beginPath();ctx.ellipse(f[0]+h*0.03,ground,h*0.055,h*0.022,0,0,7);ctx.fill()}
   }
   // body: panjabi / dress trapezoid
-  ctx.fillStyle=main;ctx.beginPath();
-  ctx.moveTo(x-h*0.15,shoulderY);ctx.lineTo(x+h*0.15,shoulderY);
-  ctx.lineTo(x+h*(kind==='female'?0.24:0.19),hipY+h*0.05);
-  ctx.lineTo(x-h*(kind==='female'?0.24:0.19),hipY+h*0.05);ctx.closePath();ctx.fill();
-  ctx.fillStyle=accent;ctx.fillRect(x-h*0.025,shoulderY,h*0.05,hipY-shoulderY);
+  ctx.fillStyle=main;ctx.strokeStyle='rgba(38,50,56,.55)';
+  ctx.lineWidth=Math.max(2,h*0.012);ctx.beginPath();
+  ctx.moveTo(x-h*0.16,shoulderY);ctx.lineTo(x+h*0.16,shoulderY);
+  ctx.lineTo(x+h*(kind==='female'?0.26:0.2),hipY+h*0.06);
+  ctx.lineTo(x-h*(kind==='female'?0.26:0.2),hipY+h*0.06);ctx.closePath();
+  ctx.fill();ctx.stroke();
+  ctx.fillStyle=accent;ctx.fillRect(x-h*0.03,shoulderY,h*0.06,hipY-shoulderY);
+  // clothes detail: buttons + hem pattern + sash
+  ctx.fillStyle='rgba(255,255,255,.9)';
+  for(let bi=0;bi<3;bi++){ctx.beginPath();
+    ctx.arc(x,shoulderY+(hipY-shoulderY)*(0.25+bi*0.25),h*0.014,0,7);ctx.fill()}
+  ctx.fillStyle=accent;ctx.fillRect(x-h*(kind==='female'?0.25:0.19),
+    hipY+h*0.015,h*(kind==='female'?0.5:0.38),h*0.035);
+  if(kind==='female'){ctx.fillStyle=accent;ctx.beginPath(); // hijab drape
+    ctx.moveTo(x-h*0.17,shoulderY-h*0.02);ctx.lineTo(x+h*0.17,shoulderY-h*0.02);
+    ctx.lineTo(x+h*0.1,shoulderY+h*0.22);ctx.lineTo(x-h*0.1,shoulderY+h*0.22);
+    ctx.closePath();ctx.fill()}
   // arms (separate): walk swing / wave / eat / talk gesture
   const armLen=h*0.34,armW=h*0.06;
   let aL=moving?-swing:Math.sin(t*2.4)*0.12+0.15;
@@ -471,7 +580,7 @@ function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
   const moving=act==='walk'||act==='run';
   const talking=!!(s.dialogue||s.narration||s.text);
   const cx=moving?W*(0.2+0.34*p):W*0.37;
-  if(s.characterImg&&s.ch&&!forceDrawn){
+  if(s.ch&&!forceDrawn){
     let chH=H*0.78,chW=chH*s.ch.width/s.ch.height;
     if(chW>W*0.46){chW=W*0.46;chH=chW*s.ch.height/s.ch.width}
     const bob=Math.abs(Math.sin(t*(moving?7:3)))*H*0.018;
@@ -485,7 +594,16 @@ function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
     drawPuppet(ctx,{name:names[0],x:cx,ground:H*0.96,h:H*0.78,t,
       action:s.action,talking});
   }
-  drawPuppet(ctx,{name:names[1],x:W*0.67,ground:H*0.96,h:H*0.72,t:t+0.7,
+  if(s.listenerImg&&!forceDrawn){
+    const img=s.listenerImg;let lh=H*0.72,lw=lh*img.width/img.height;
+    if(lw>W*0.42){lw=W*0.42;lh=lw*img.height/img.width}
+    const bob2=Math.abs(Math.sin(t*3+1))*H*0.014,gy2=H*0.96,cx2=W*0.67;
+    ctx.save();ctx.translate(cx2*2,0);ctx.scale(-1,1);
+    ctx.drawImage(img,0,img.height*0.34,img.width,img.height*0.66,cx2-lw/2,gy2-lh*0.66-bob2*0.4,lw,lh*0.66);
+    ctx.save();ctx.translate(cx2,gy2-lh-bob2);ctx.rotate(Math.sin(t*3.4)*0.04);
+    ctx.drawImage(img,0,0,img.width,img.height*0.36,-lw/2,0,lw,lh*0.36);ctx.restore();
+    ctx.restore();
+  }else drawPuppet(ctx,{name:names[1],x:W*0.67,ground:H*0.96,h:H*0.72,t:t+0.7,
     action:act==='wave'?'হাত নাড়ে':'কথা বলে',talking:false,flip:true});
   if(captions&&s.dialogue){
     ctx.font=`${Math.round(H*0.04)}px system-ui,'Noto Sans Bengali',sans-serif`;
@@ -576,6 +694,61 @@ export function startSfx(actx,dest,id='none',seconds=10){
     try{gain.disconnect()}catch{}};
 }
 
+
+// ---- character designer agent (v4.1) ----
+// Agents CREATE the characters themselves (AI image, consistent village
+// style), animator rigs them (head/body split + mouth), QA checks.
+// Crude preset puppets are ONLY last fallback when generation fails.
+const charCache=new Map();
+export function characterDesignPrompt(name){
+  const kind=puppetKind(name);
+  const who=kind==='female'?'young Bengali village woman wearing colourful hijab and salwar kameez, face and hands visible, no flower on head'
+    :kind==='old'?'elderly Bengali village grandfather, white beard, white topi cap, panjabi'
+    :kind==='child'?'Bengali village child in colourful clothes, topi cap'
+    :'young Bengali village man wearing panjabi and topi cap';
+  return `full body 2D cartoon character design sheet, ${who}, named ${name}, `+
+    `standing pose facing camera, arms slightly away from body, big expressive eyes, `+
+    `flat colourful Bengali cartoon story style, clean outlines, plain solid white background, `+
+    `single character only, no text, no watermark, no other people`;
+}
+export async function designCharacter(name,{timeoutMs=25000,onProgress}={}){
+  const key=String(name||'রফিক');
+  if(charCache.has(key))return charCache.get(key);
+  try{
+    const saved=JSON.parse(localStorage.getItem('acb.characters.v1')||'{}');
+    if(saved[key]){const img=await loadImg(saved[key],8000);
+      if(img){charCache.set(key,img);return img}}
+  }catch{}
+  for(let attempt=0;attempt<3;attempt++){
+    onProgress?.(`🎭 ক্যারেক্টার ডিজাইনার এজেন্ট "${key}" ক্যারেক্টার বানাচ্ছে… (চেষ্টা ${attempt+1}/৩)`);
+    const url=imageUrl(characterDesignPrompt(key)+(attempt?`, variation ${attempt+1}, different colours`:''),512,768);
+    const img=await loadValidatedBg(url,512,768,timeoutMs);
+    if(img){
+      charCache.set(key,img);
+      try{const saved=JSON.parse(localStorage.getItem('acb.characters.v1')||'{}');
+        saved[key]=url;localStorage.setItem('acb.characters.v1',JSON.stringify(saved))}catch{}
+      return img;
+    }
+  }
+  return null; // puppet fallback, honestly reported by QA
+}
+// QA agent: checks duration, scenes, backgrounds, character source.
+export function qaVideo({targetSeconds,actualSeconds,scenesRendered,sceneCount,
+  bgRejected=0,characterSource='ai'}={}){
+  const problems=[];
+  if(targetSeconds&&actualSeconds<targetSeconds*0.95)
+    problems.push('দৈর্ঘ্য কম: চাওয়া '+targetSeconds+' সেকেন্ড, হয়েছে '+actualSeconds+' সেকেন্ড');
+  if(scenesRendered<sceneCount)
+    problems.push('সব দৃশ্য হয়নি: '+scenesRendered+'/'+sceneCount);
+  return {ok:!problems.length,problems,bgRejected,characterSource,
+    report_bn:problems.length
+      ?'🔍 QA এজেন্ট: সমস্যা পেয়েছি — '+problems.join('; ')
+      :'🔍 QA এজেন্ট: যাচাই ঠিক আছে — দৈর্ঘ্য '+actualSeconds+' সেকেন্ড, '+
+       scenesRendered+'/'+sceneCount+' দৃশ্য, ক্যারেক্টার '+
+       (characterSource==='ai'?'এজেন্টের বানানো':'আঁকা (AI ব্যস্ত ছিল)')+
+       (bgRejected?', '+bgRejected+'টা খারাপ ব্যাকগ্রাউন্ড বাতিল করা হয়েছে':'')+'।'};
+}
+
 // Chunked render (6 scenes/batch: images+voice loaded, rendered, freed)
 // so long videos (minutes) don't OOM a 3GB phone. Exact target duration:
 // scene seconds are fixed; long voice is sped up slightly to fit.
@@ -584,14 +757,33 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
   const [W,H]=aspect==='9:16'?[480,854]:aspect==='1:1'?[640,640]:[854,480];
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
   const ctx=canvas.getContext('2d');
-  let list=(scenes||[]).filter(s=>s&&(s.text||s.dialogue||s.title)).slice(0,maxScenes);
+  // v4.1 ROOT-CAUSE FIX: scenes with empty text/dialogue/title were
+  // FILTERED OUT here, so a 12-scene/2-minute project could silently
+  // render only 1 scene (10s) while the chat claimed 2 minutes from the
+  // plan. Never drop a scene: fill missing lines, expand to the target
+  // scene count FIRST, and only then apply the cap (cap never below the
+  // number of scenes the requested duration needs).
+  let list=(scenes||[]).filter(Boolean).map((s,i)=>({...s,
+    text:s.text||s.dialogue||s.narration||s.title||
+      'গ্রামের পরিবারের গল্প এগিয়ে চলল, সবাই মিলে হাসল।',
+    dialogue:s.dialogue||'',narration:s.narration||''}));
   if(!list.length)throw new Error('ভিডিওর দৃশ্য নেই');
-  if(targetSeconds&&list.length<Math.round(targetSeconds/10))
-    list=expandScenes(list,Math.round(targetSeconds/10));
-  const perScene=targetSeconds?targetSeconds/list.length:10;
+  const needed=targetSeconds?Math.max(1,Math.round(targetSeconds/10)):list.length;
+  if(list.length<needed)list=expandScenes(list,needed);
+  list=list.slice(0,Math.max(maxScenes,needed));
+  // scene variety: rotate village locations/actions when storyboard repeats
+  list=list.map((s,i)=>{
+    const loc=VILLAGE_STYLE.locations[i%VILLAGE_STYLE.locations.length];
+    const repeated=i>0&&s.location&&s.location===list[i-1].location;
+    return {...s,
+      location:repeated||!s.location?loc.name_bn:s.location,
+      bgPrompt:repeated?villageBgPrompt({location:loc.name_bn},i):s.bgPrompt,
+      hue:s.hue??[95,200,110,35,45,195,130,55][i%8]};
+  });
+  const perScene=targetSeconds?targetSeconds/list.length:null;
   list=list.map(s=>({...s,title:correctTitle(s.title||''),text:correctBengali(s.text||''),
     narration:correctBengali(s.narration||''),dialogue:correctBengali(s.dialogue||''),
-    seconds:perScene}));
+    seconds:perScene||Math.max(2,Number(s.seconds)||10)}));
   const total=list.reduce((a,s)=>a+s.seconds,0);
   if(total>90)onProgress?.('⏳ বড় ভিডিও ('+Math.round(total/60)+' মিনিট) — রেন্ডারে প্রায় '+
     Math.ceil(total/60)+' মিনিট লাগতে পারে, স্ক্রিন অন রাখুন, মাঝে মাঝে অগ্রগতি দেখা যাবে');
@@ -600,9 +792,27 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
     await actx.resume().catch(()=>{});dest=actx.createMediaStreamDestination();
   }catch{actx=null}}
   const {rec,done,mime,ext}=recorderFor(canvas,dest?.stream);
-  let poster='',elapsed=0,started=false,stopMusic=()=>{};
+  let poster='',elapsed=0,started=false,stopMusic=()=>{},recordStartedAt=0,scenesRendered=0,bgRejected=0,characterSource='puppet';
   const BATCH=6;
   try{
+    // 🎭 Character designer agent creates the characters (AI, validated).
+    const needDesign=list.some(s=>!s.characterImg&&!s.characters);
+    if(needDesign){
+      const names=[...new Set(list.flatMap(s=>[s.character||'রফিক',
+        s.listener||'সুমি']))].slice(0,4);
+      const designed={};
+      await Promise.all(names.map(async nm=>{
+        designed[nm]=await designCharacter(nm,{onProgress});}));
+      let anyAi=false;
+      for(const s of list){
+        if(designed[s.character||'রফিক']){s._designedMain=designed[s.character||'রফিক'];anyAi=true}
+        if(designed[s.listener||'সুমি'])s._designedListener=designed[s.listener||'সুমি'];
+      }
+      characterSource=anyAi?'ai':'puppet';
+      onProgress?.(anyAi
+        ?'🎭 ক্যারেক্টার ডিজাইনার এজেন্ট ক্যারেক্টার বানিয়েছে, অ্যানিমেটর এজেন্ট নড়াচড়া বসাচ্ছে…'
+        :'🎭 AI ক্যারেক্টার সেবা ব্যস্ত — আঁকা ক্যারেক্টার দিয়ে বানাচ্ছি (QA জানিয়ে দেবে)');
+    }else characterSource='ai';
     for(let b=0;b<list.length;b+=BATCH){
       const batch=list.slice(b,b+BATCH);
       onProgress?.(`🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে… (দৃশ্য ${b+1}–${b+batch.length}/${list.length})`);
@@ -610,9 +820,9 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
         signal?.throwIfCancelled?.();
         const [bg,ch]=await Promise.all([
           s.bgImg?loadImg(s.bgImg,TIMEOUTS.imageScene)
-            :s.bgPrompt?loadImg(imageUrl(s.bgPrompt,W,H),TIMEOUTS.imageScene):null,
+            :s.bgPrompt?loadValidatedBg(imageUrl(s.bgPrompt+' , no text, no watermark, no people, no words',W,H),W,H,TIMEOUTS.imageScene):null,
           s.characterImg?loadImg(s.characterImg,TIMEOUTS.imageScene):null]);
-        s.bg=bg;s.ch=ch;
+        s.bg=bg;if(s.bgPrompt&&!bg)bgRejected++;s.ch=ch||s._designedMain||null;s.listenerImg=s._designedListener||null;
         if(Array.isArray(s.characters))
           s.charImgs=await Promise.all(s.characters.map(c=>
             c.img?loadImg(c.img,TIMEOUTS.imageScene):null));
@@ -643,7 +853,7 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
         drawSceneFrame(ctx,W,H,batch[0],0,0.4,captions);
         poster=capturePoster(canvas,()=>drawSceneFrame(ctx,W,H,batch[0],0,0.4,captions,true));
         await raf();await new Promise(r=>setTimeout(r,120));
-        rec.start(250);started=true;
+        rec.start(250);started=true;recordStartedAt=performance.now();
         stopMusic=startMusic(actx,dest,{id:music,volume:musicVolume});
       }
       for(let j=0;j<batch.length;j++){
@@ -657,6 +867,8 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
             src.buffer=buf;src.playbackRate.value=rate;src.connect(dest);
             src.start(at);at+=buf.duration/rate;}
         }
+        if(rec.state==='inactive')
+          throw new Error('রেকর্ডিং মাঝপথে বন্ধ হয়ে গেছে — আবার চেষ্টা করুন, স্ক্রিন অন রাখুন');
         const t0=performance.now();
         for(;;){
           if(signal?.cancelled){try{rec.stop()}catch{} signal.throwIfCancelled();}
@@ -667,7 +879,7 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
             onProgress?.(`🎬 ভিডিও রেন্ডার হচ্ছে… ${Math.min(99,Math.round((elapsed+t)/total*100))}% (দৃশ্য ${i+1}/${list.length}, মোট ${Math.round(total)} সেকেন্ড, স্ক্রিন অন রাখুন)`);
           await raf();
         }
-        elapsed+=s.seconds;stopSfx();
+        elapsed+=s.seconds;scenesRendered++;stopSfx();
       }
       for(const s of batch){s.bg=null;s.ch=null;s.charImgs=null} // free batch memory
     }
@@ -681,8 +893,20 @@ export async function renderScenesVideo(scenes,{aspect='16:9',voiceover=true,pre
   stopMusic();rec.stop();
   const blob=validateVideoBlob(await done);
   actx?.close().catch(()=>{});
+  // Measure the REAL duration; never claim the planned duration blindly.
+  const wallSeconds=recordStartedAt?(performance.now()-recordStartedAt)/1000:total;
+  const measured=await measureVideoDuration(blob);
+  const actualSeconds=Math.round(measured>0?measured:wallSeconds);
+  if(scenesRendered<list.length)
+    throw new Error('সব দৃশ্য রেন্ডার হয়নি ('+scenesRendered+'/'+list.length+') — আবার চেষ্টা করুন');
+  const qa=qaVideo({targetSeconds,actualSeconds,scenesRendered,
+    sceneCount:list.length,bgRejected,characterSource});
+  onProgress?.(qa.report_bn);
   return {url:URL.createObjectURL(blob),blob,poster,mime,ext,
-    fileName:videoFileName(mime),seconds:Math.round(total)};
+    fileName:videoFileName(mime),seconds:actualSeconds,
+    actualSeconds,plannedSeconds:Math.round(total),
+    scenesRendered,sceneCount:list.length,qa,characterSource,bgRejected,
+    durationOk:!targetSeconds||actualSeconds>=targetSeconds*0.95};
 }
 // Long videos: LLM may return fewer scenes than minutes*6. Expand with
 // varied continuation scenes (locations/actions rotate, story beats from

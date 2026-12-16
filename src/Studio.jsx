@@ -159,11 +159,11 @@ export default function Studio({command,onProjectsChange}){
     const token=createCancelToken();cancelRef.current=token;
     try{
       const r=await renderScenesVideo(projectToScenes(proj),{
-        aspect:proj.aspect,captions:proj.captions,maxScenes:120,
+        aspect:proj.aspect,captions:proj.captions,maxScenes:120,targetSeconds:Math.round(proj.targetMinutes*60),
         music:proj.music,musicVolume:proj.musicVolume,
         signal:token,onProgress:setProgress});
       setResult(r);
-      setMsg('✅ ভিডিও তৈরি ('+bn(r.seconds)+' সেকেন্ড, '+
+      setMsg('✅ ভিডিও তৈরি ('+bn(r.actualSeconds)+' সেকেন্ড, '+
         r.ext.toUpperCase()+') — নিচে দেখুন ও ডাউনলোড করুন');
     }catch(e){
       setMsg(isCancelled(e)?'⏹ ভিডিও বানানো থামানো হয়েছে':'⚠️ '+e.message);

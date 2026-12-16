@@ -121,7 +121,7 @@ export function projectToScenes(p){
   return proj.scenes.map((s,i)=>{
     const main=s.characters[0]||{name:'রফিক'};
     const bg=BACKGROUNDS.find(b=>b.id===s.bgId);
-    return {title:s.title||'',text:s.dialogue||s.narration||'',
+    return {title:s.title||'',text:s.dialogue||s.narration||s.title||'গ্রামের পরিবারের গল্প এগিয়ে চলল।',
       narration:s.narration,dialogue:s.dialogue,
       character:main.name,speaker:main.name,
       listener:s.characters[1]?.name||'',

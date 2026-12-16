@@ -22,7 +22,7 @@ const Training=React.lazy(()=>import('./Training.jsx'));
 const Composio=React.lazy(()=>import('./Composio.jsx'));
 const Studio=React.lazy(()=>import('./Studio.jsx'));
 import {makeVoice,pickVoicePreset,voiceTextFrom,isVoiceRequest,VOICE_PRESETS,
-  renderScenesVideo,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
+  renderScenesVideo,durationClaimBn,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
   isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest,
   VILLAGE_STYLE,useVillageStyle,applyVillageStyle,villageStoryboardPrompt,expandScenes} from './studio.js';
 
@@ -317,13 +317,18 @@ export default function App(){
       if(bgLib[0])scenes=scenes.map(sc=>({...sc,bgImg:bgLib[0].url}));
       await showDiscussion(c,analyses,scenes,captions,token,progress,3);
       progress('🖼 ব্যাকগ্রাউন্ড ছবি তৈরি হচ্ছে…',4);
-      const r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,
+      let r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,
         signal:token,maxScenes:count,onProgress:renderProgress(progress,4)});
+      if(mins&&!r.durationOk){ // QA failed: redo automatically once
+        progress('🔍 QA এজেন্ট: দৈর্ঘ্য কম হয়েছে, আবার বানাচ্ছি…',4);
+        r=await renderScenesVideo(scenes,{aspect,preset,captions,targetSeconds,
+          signal:token,maxScenes:count,onProgress:renderProgress(progress,4)});
+      }
       token.throwIfCancelled();
       pushDone(c,{role:'assistant',content:(village
-        ?'🏡 '+VILLAGE_STYLE.name_bn+' স্টাইলে ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)। গ্রামের বাড়ি-পুকুর-ক্ষেতের ব্যাকগ্রাউন্ড, মুসলিম গ্রামবাসী ক্যারেক্টার, উষ্ণ মেয়ের ভয়েসওভার + সংলাপ ভয়েসসহ, ক্যাপশন ছাড়া। প্রতিটা ক্যারেক্টার হাঁটে, কথা বললে মুখ নড়ে, হাত নাড়ে। এটা নিজের বদলানো মৌলিক কাজ, কোনো চ্যানেলের হুবহু কপি নয়।'
-        :'🎬 ভিডিও তৈরি হয়েছে ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য, ভয়েসসহ, ক্যাপশন ছাড়া, মুভিং-টকিং ক্যারেক্টারসহ)।')
-        +' নিচে দেখুন ও ডাউনলোড করুন। '+(mins?'ঠিক '+mins+' মিনিটের ভিডিও বানানো হয়েছে। ':'আরো লম্বা চাইলে বলুন "৫ মিনিটের ভিডিও বানাও"। ')+'সৎভাবে বলি: এটা ফোনে তৈরি 2D পাপেট অ্যানিমেশন, তাই রেফারেন্সের স্টুডিও-মানের ভিডিওর হুবহু এক হবে না — তবে একই ধরনের গ্রাম, ক্যারেক্টার, ব্যাকগ্রাউন্ড ও ভয়েসে যতটা সম্ভব কাছাকাছি করা হয়েছে। ক্যারেক্টার/ব্যাকগ্রাউন্ড বদলাতে বলুন: "ক্যারেক্টার বানাও" বা "ব্যাকগ্রাউন্ড বানাও"।',
+        ?'🏡 '+VILLAGE_STYLE.name_bn+' স্টাইলে ভিডিও তৈরি হয়েছে ('+r.actualSeconds+' সেকেন্ড, '+r.scenesRendered+' দৃশ্য)। গ্রামের বাড়ি-পুকুর-ক্ষেতের ব্যাকগ্রাউন্ড, মুসলিম গ্রামবাসী ক্যারেক্টার, উষ্ণ মেয়ের ভয়েসওভার + সংলাপ ভয়েসসহ, ক্যাপশন ছাড়া। প্রতিটা ক্যারেক্টার হাঁটে, কথা বললে মুখ নড়ে, হাত নাড়ে। এটা নিজের বদলানো মৌলিক কাজ, কোনো চ্যানেলের হুবহু কপি নয়।'
+        :'🎬 ভিডিও তৈরি হয়েছে ('+r.actualSeconds+' সেকেন্ড, '+r.scenesRendered+' দৃশ্য, ভয়েসসহ, ক্যাপশন ছাড়া, মুভিং-টকিং ক্যারেক্টারসহ)।')
+        +' নিচে দেখুন ও ডাউনলোড করুন। '+(mins?durationClaimBn(targetSeconds,r.actualSeconds)+' ':'আরো লম্বা চাইলে বলুন "৫ মিনিটের ভিডিও বানাও"। ')+r.qa.report_bn+' সৎভাবে বলি: এটা ফোনে তৈরি 2D অ্যানিমেশন, তাই রেফারেন্সের স্টুডিও-মানের ভিডিওর হুবহু এক হবে না — তবে একই ধরনের গ্রাম, ক্যারেক্টার, ব্যাকগ্রাউন্ড ও ভয়েসে যতটা সম্ভব কাছাকাছি করা হয়েছে। ক্যারেক্টার/ব্যাকগ্রাউন্ড বদলাতে বলুন: "ক্যারেক্টার বানাও" বা "ব্যাকগ্রাউন্ড বানাও"।',
         video:r.url,videoPoster:r.poster,videoName:r.fileName,by:'ভিডিও স্টুডিও',expert:'🎨 ভিডিও এডিটিং বিশেষজ্ঞ'});
     }finally{endJob()}
   }
@@ -374,7 +379,7 @@ export default function App(){
     const r=await renderScenesVideo(scenes,{preset,captions,signal:token,maxScenes:count,targetSeconds:targetSecondsForRequest(q),onProgress:renderProgress(progress,3)});
     token.throwIfCancelled();
     pushDone(c,{role:'assistant',
-      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.seconds+' সেকেন্ড, '+scenes.length+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস আছে, ক্যাপশন নেই, ক্যারেক্টার হাঁটে ও মুখ নেড়ে কথা বলে — নিচে দেখুন ও ডাউনলোড করুন।',
+      content:'🎬 আপনার নিজের ক্যারেক্টার দিয়ে একই ধরনের নতুন কার্টুন ভিডিও তৈরি ('+r.actualSeconds+' সেকেন্ড, '+r.scenesRendered+' দৃশ্য)।\n⚠️ এটা হুবহু কপি নয় — অন্যের কপিরাইট ক্যারেক্টার/ব্যাকগ্রাউন্ড ব্যবহার করা হয়নি; আপনার নিজের মুসলিম ক্যারেক্টার ('+[...new Set(scenes.map(x=>x.character))].join(', ')+') ও নিজের আঁকা ব্যাকগ্রাউন্ড দিয়ে একই ধরনের গল্প নতুন করে বানানো হয়েছে। ভয়েস আছে, ক্যাপশন নেই, ক্যারেক্টার হাঁটে ও মুখ নেড়ে কথা বলে — নিচে দেখুন ও ডাউনলোড করুন।',
       video:r.url,videoPoster:r.poster,videoName:r.fileName,by:'কার্টুন স্টুডিও',expert:'🎨 অ্যানিমেশন ও কার্টুন বিশেষজ্ঞ'});
     }finally{endJob()}
   }
