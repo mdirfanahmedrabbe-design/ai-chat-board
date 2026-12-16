@@ -8,6 +8,10 @@
 // - Text -> human-like voice (Pollinations audio / Google Bengali TTS /
 //   device speechSynthesis fallback), many style presets.
 import {imageUrl} from './media.js';
+import {autoRig,makeCharacter,saveCharacter,findCharacter,touchCharacter,
+  analyzeImageElement,drawRiggedCharacter,prepareRigImage} from './rig.js';
+export {autoRig,makeCharacter,saveCharacter,findCharacter,loadLibrary,
+  drawRiggedCharacter,poseFor,RIG_REPORT_BN} from './rig.js';
 import {correctBengali,correctTitle} from './spell.js';
 import {TIMEOUTS,withTimeout,mapLimit,isCancelled,sceneCountForRequest} from './pipeline.js';
 import {perSecondBeats,planPerSecond,frameStatsFromPixels,checkFrame,
@@ -618,16 +622,11 @@ function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
       const cx=W*(c.x??0.4)+slide+(moving?(p-0.5)*W*0.18:(beat?beat.step*W:0));
       const img=!forceDrawn&&s.charImgs?.[j];
       if(img){
-        let chH=H*(c.size||0.75),chW=chH*img.width/img.height;
-        if(chW>W*0.46){chW=W*0.46;chH=chW*img.height/img.width}
-        const bob=Math.abs(Math.sin(t*(moving?7:3)+j))*H*0.018,gy=H*0.96;
-        ctx.save();if(c.flip){ctx.translate(cx*2,0);ctx.scale(-1,1)}
-        ctx.drawImage(img,0,img.height*0.34,img.width,img.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
-        ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4+j)*0.04+(j===0&&beat?beat.headTilt:0));
-        ctx.drawImage(img,0,0,img.width,img.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
-        ctx.restore();
-        if(j===0&&(s.dialogue||s.narration)){ctx.fillStyle='#8d3b3b';ctx.beginPath();
-          ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
+        // v4.5 auto-rig: head/body/arms/legs rotate on their pivots
+        drawRiggedCharacter(ctx,img,img._rig||autoRig({name:c.name}),
+          {x:cx,ground:H*0.96,h:H*(c.size||0.75),t:t+j*0.7,action:act,
+           flip:!!c.flip,beat:j===0?beat:null,
+           talking:j===0&&!!(s.dialogue||s.narration||s.text)});
       }else{
         drawPuppet(ctx,{name:c.name,x:cx,ground:H*0.96,h:H*(c.size||0.75),
           t:t+j*0.7,action:act,flip:!!c.flip,beat:j===0?beat:null,
@@ -644,28 +643,17 @@ function drawSceneFrame(ctx,W,H,s,i,t,captions,forceDrawn=false){
   const talking=!!(s.dialogue||s.narration||s.text);
   const cx=moving?W*(0.2+0.34*p):W*0.37+(beat?beat.step*W:0);
   if(s.ch&&!forceDrawn){
-    let chH=H*0.78,chW=chH*s.ch.width/s.ch.height;
-    if(chW>W*0.46){chW=W*0.46;chH=chW*s.ch.height/s.ch.width}
-    const bob=Math.abs(Math.sin(t*(moving?7:3)))*H*0.018;
-    const gy=H*0.96;
-    ctx.drawImage(s.ch,0,s.ch.height*0.34,s.ch.width,s.ch.height*0.66,cx-chW/2,gy-chH*0.66-bob*0.4,chW,chH*0.66);
-    ctx.save();ctx.translate(cx,gy-chH-bob);ctx.rotate(Math.sin(t*4)*0.04+(beat?beat.headTilt:0));
-    ctx.drawImage(s.ch,0,0,s.ch.width,s.ch.height*0.36,-chW/2,0,chW,chH*0.36);ctx.restore();
-    if(talking){ctx.fillStyle='#8d3b3b';ctx.beginPath();
-      ctx.ellipse(cx,gy-chH*0.82-bob,H*0.016,Math.abs(Math.sin(t*11))*H*0.02+3,0,0,7);ctx.fill()}
+    drawRiggedCharacter(ctx,s.ch,s.ch._rig||autoRig({name:names[0]}),
+      {x:cx,ground:H*0.96,h:H*0.78,t,action:s.action,talking,beat});
   }else{
     drawPuppet(ctx,{name:names[0],x:cx,ground:H*0.96,h:H*0.78,t,
       action:s.action,talking,beat});
   }
   if(s.listenerImg&&!forceDrawn){
-    const img=s.listenerImg;let lh=H*0.72,lw=lh*img.width/img.height;
-    if(lw>W*0.42){lw=W*0.42;lh=lw*img.height/img.width}
-    const bob2=Math.abs(Math.sin(t*3+1))*H*0.014,gy2=H*0.96,cx2=W*0.67;
-    ctx.save();ctx.translate(cx2*2,0);ctx.scale(-1,1);
-    ctx.drawImage(img,0,img.height*0.34,img.width,img.height*0.66,cx2-lw/2,gy2-lh*0.66-bob2*0.4,lw,lh*0.66);
-    ctx.save();ctx.translate(cx2,gy2-lh-bob2);ctx.rotate(Math.sin(t*3.4)*0.04);
-    ctx.drawImage(img,0,0,img.width,img.height*0.36,-lw/2,0,lw,lh*0.36);ctx.restore();
-    ctx.restore();
+    drawRiggedCharacter(ctx,s.listenerImg,
+      s.listenerImg._rig||autoRig({name:names[1]}),
+      {x:W*0.67,ground:H*0.96,h:H*0.72,t:t+0.7,action:'talk',
+       talking:false,flip:true});
   }else drawPuppet(ctx,{name:names[1],x:W*0.67,ground:H*0.96,h:H*0.72,t:t+0.7,
     action:act==='wave'?'হাত নাড়ে':'কথা বলে',talking:false,flip:true});
   if(captions&&s.dialogue){
@@ -779,16 +767,41 @@ export function characterDesignPrompt(name,referenceStyle=null){
 export async function designCharacter(name,{timeoutMs=25000,onProgress,referenceStyle=null}={}){
   const key=String(name||'রফিক')+'|'+(referenceStyle?.signature||'village-default');
   if(charCache.has(key))return charCache.get(key);
+  // v4.5: saved rigged character first — same character in every video
+  const savedChar=findCharacter(name,referenceStyle?.signature||'')||
+    findCharacter(name);
+  if(savedChar?.img){
+    const img=await loadImg(savedChar.img,10000);
+    if(img){img._rig=savedChar.rig||autoRig({name});
+      img._character=savedChar;prepareRigImage(img);
+      touchCharacter(savedChar.id);
+      charCache.set(key,img);
+      onProgress?.('🎭 লাইব্রেরির সেভ করা ক্যারেক্টার "'+savedChar.name+
+        '" ব্যবহার হচ্ছে (অটো-রিগ করা)');
+      return img}
+  }
   try{
     const saved=JSON.parse(localStorage.getItem('acb.characters.v2')||'{}');
     if(saved[key]){const img=await loadImg(saved[key],8000);
-      if(img){charCache.set(key,img);return img}}
+      if(img){img._rig=autoRig({name,analysis:analyzeImageElement(img)});
+        saveCharacter(makeCharacter({name,img:saved[key],
+          style:referenceStyle?.signature||'village-default',
+          source:'agent-ai',rig:img._rig}));
+        charCache.set(key,img);return img}}
   }catch{}
   for(let attempt=0;attempt<3;attempt++){
     onProgress?.(`🎭 ক্যারেক্টার ডিজাইনার এজেন্ট রেফারেন্স ডিজাইনে "${String(name||'রফিক')}" ক্যারেক্টার বানাচ্ছে… (চেষ্টা ${attempt+1}/৩)`);
     const url=imageUrl(characterDesignPrompt(String(name||'রফিক'),referenceStyle)+(attempt?`, variation ${attempt+1}, different colours`:''),512,768);
     const img=await loadValidatedBg(url,512,768,timeoutMs);
     if(img){
+      // auto-rig from the image + save permanently to the library
+      img._rig=autoRig({name,analysis:analyzeImageElement(img)});
+      const rec=saveCharacter(makeCharacter({name,img:url,
+        style:referenceStyle?.signature||'village-default',
+        clothing:characterDesignPrompt(String(name||'রফিক'),referenceStyle),
+        source:'agent-ai',rig:img._rig}));
+      img._character=rec;prepareRigImage(img);
+      onProgress?.('🎭 "'+String(name||'রফিক')+'" ক্যারেক্টার তৈরি, অটো-রিগ হয়ে লাইব্রেরিতে সেভ হয়েছে');
       charCache.set(key,img);
       try{const saved=JSON.parse(localStorage.getItem('acb.characters.v2')||'{}');
         saved[key]=url;localStorage.setItem('acb.characters.v2',JSON.stringify(saved))}catch{}
@@ -814,7 +827,7 @@ export function qaVideo({targetSeconds,actualSeconds,scenesRendered,sceneCount,
       ?'🔍 QA এজেন্ট: সমস্যা পেয়েছি — '+problems.join('; ')+'। '
       :'🔍 QA এজেন্ট: যাচাই ঠিক আছে — দৈর্ঘ্য '+actualSeconds+' সেকেন্ড, '+
        scenesRendered+'/'+sceneCount+' দৃশ্য, ক্যারেক্টার '+
-       (characterSource==='ai'?'এজেন্টের বানানো':'আঁকা')+
+       (characterSource==='ai'?'এজেন্টের বানানো অটো-রিগ (লাইব্রেরিতে সেভ)':'আঁকা')+
        (bgRejected?', '+bgRejected+'টা খারাপ ব্যাকগ্রাউন্ড বাতিল করা হয়েছে':'')+'। ')+
        (frameQa?frameQa.report_bn:'')};
 }
@@ -938,10 +951,20 @@ async function renderScenesVideoOnce(scenes,{aspect='16:9',voiceover=true,preset
             :s.characterImg?loadImgBlob(s.characterImg,TIMEOUTS.imageScene):null]);
         s.bg=bg;if(s.bgPrompt&&!bg&&!s._forceDrawn)bgRejected++;
         s.ch=s._forceDrawn?null:(ch||s._designedMain||null);
+        if(s.ch&&!s.ch._rig)s.ch._rig=autoRig({name:s.character||'রফিক',
+          analysis:analyzeImageElement(s.ch)});
         s.listenerImg=s._forceDrawn?null:(s._designedListener||null);
         if(Array.isArray(s.characters))
-          s.charImgs=await Promise.all(s.characters.map(c=>
-            c.img&&!s._forceDrawn?loadImgBlob(c.img,TIMEOUTS.imageScene):null));
+          s.charImgs=await Promise.all(s.characters.map(async c=>{
+            if(s._forceDrawn)return null;
+            const saved=findCharacter(c.name);
+            const src=c.img||saved?.img;
+            if(!src)return null;
+            const im=await loadImgBlob(src,TIMEOUTS.imageScene);
+            if(im){im._rig=saved?.rig||autoRig({name:c.name});
+              if(saved)touchCharacter(saved.id)}
+            return im;
+          }));
       }));
       let buffers=[];
       if(actx&&voiceover){

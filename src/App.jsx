@@ -22,6 +22,8 @@ const Tools=React.lazy(()=>import('./Tools.jsx'));
 const Training=React.lazy(()=>import('./Training.jsx'));
 const Composio=React.lazy(()=>import('./Composio.jsx'));
 const Studio=React.lazy(()=>import('./Studio.jsx'));
+const Characters=React.lazy(()=>import('./Characters.jsx'));
+import {loadLibrary} from './rig.js';
 import {makeVoice,pickVoicePreset,voiceTextFrom,isVoiceRequest,VOICE_PRESETS,
   renderScenesVideo,durationClaimBn,scenesFromText,editVideoFile,parseEdit,parseStoryboard,
   isVideoMakeRequest,isRecreateRequest,isEditRequest,CHARACTERS,characterCandidates,backgroundCandidates,isCharacterRequest,isBackgroundRequest,
@@ -33,6 +35,7 @@ const PAGES=[
   {id:'chat',icon:'💬',label:'চ্যাট',desc:'AI-এর সঙ্গে কথা বলুন'},
   {id:'list',icon:'🗂',label:'চ্যাট তালিকা',desc:'আগের সব চ্যাট'},
   {id:'studio',icon:'🎬',label:'কার্টুন স্টুডিও',desc:'ভিডিও তৈরি করুন'},
+  {id:'characters',icon:'🎭',label:'ক্যারেক্টার লাইব্রেরি',desc:'সব ক্যারেক্টার সেভ থাকে'},
   {id:'agent',icon:'🛠',label:'কাজ',desc:'GitHub-এ এজেন্টের কাজ'},
   {id:'team',icon:'👥',label:'টিম / এজেন্ট',desc:'৫০০ বিশেষজ্ঞ এজেন্ট'},
   {id:'tools',icon:'🧰',label:'টুলস',desc:'ছবি/PDF/QR/হিসাব সহ সব টুল'},
@@ -143,6 +146,7 @@ export default function App(){
   const [pendingVideo,setPendingVideo]=useState('');
   const [trainingLog,setTrainingLog]=useState(()=>load('acb.training',[]));
   const [studioProjects,setStudioProjects]=useState(()=>loadProjects());
+  const [characters,setCharacters]=useState(()=>loadLibrary());
   const [studioCmd,setStudioCmd]=useState(null);
   useEffect(()=>{save('acb.training',trainingLog.slice(0,50))},[trainingLog]);
   useEffect(()=>{save('acb.charlib',charLib)},[charLib]);
@@ -171,12 +175,13 @@ export default function App(){
   async function cloudRestore(manual=false){
     try{
       const cloud=await fetchCloudMemory();
-      const merged=mergeCloud({memory,rules,chats,tasks,studioProjects},cloud);
+      const merged=mergeCloud({memory,rules,chats,tasks,studioProjects,characters},cloud);
       if(merged){
         setMemory(merged.memory); setRules(merged.rules);
         if(merged.tasks.length)setTasks(merged.tasks);
         if(merged.studioProjects?.length){setStudioProjects(merged.studioProjects);
           saveProjects(merged.studioProjects)}
+        if(merged.characters?.length)setCharacters(merged.characters);
         setCloudMsg('☁️ ক্লাউড মেমোরি মিলিয়ে নেওয়া হয়েছে — মোট '+merged.memory.notes.length+' বিষয় মনে আছে');
       }else if(manual)setCloudMsg('☁️ ক্লাউডে এখনো মেমোরি নেই — এখনই পাঠানো হচ্ছে');
       cloudReady.current=true;
@@ -188,9 +193,9 @@ export default function App(){
   }
   async function cloudPush(manual=false){
     try{
-      const saved=await pushCloudMemory({memory,rules,chats,tasks,studioProjects});
+      const saved=await pushCloudMemory({memory,rules,chats,tasks,studioProjects,characters:loadLibrary()});
       if(saved?.notes)setMemory(m=>{
-        const merged=mergeCloud({memory:m,rules,chats,tasks,studioProjects},saved)?.memory;
+        const merged=mergeCloud({memory:m,rules,chats,tasks,studioProjects,characters:loadLibrary()},saved)?.memory;
         if(!merged)return m;
         const sig=x=>x.notes.map(n=>n.text).join('|')+'#'+(x.deleted||[]).join('|');
         return sig(merged)===sig(m)?m:merged;});
@@ -204,7 +209,7 @@ export default function App(){
     if(!cloudReady.current)return;
     clearTimeout(syncTimer.current);
     syncTimer.current=setTimeout(()=>cloudPush(),3000);
-  },[memory,rules,tasks,studioProjects]);
+  },[memory,rules,tasks,studioProjects,characters]);
   // in-app update check on open
   useEffect(()=>{checkUpdate().then(u=>{if(u.newer)setUpdate(u)}).catch(()=>{})},[]);
   // daily self-check (once a day on open)
@@ -389,6 +394,9 @@ export default function App(){
   async function pickCandidate(cand){
     const item={url:cand.url,name:(cand.kind==='character'?'আমার ক্যারেক্টার ':'আমার ব্যাকগ্রাউন্ড ')+cand.no,at:Date.now()};
     if(cand.kind==='character'){setCharLib(prev=>[item,...prev].slice(0,20));
+      import('./rig.js').then(r=>{r.saveCharacter(r.makeCharacter(
+        {name:item.name,img:item.url,style:'picked',source:'picked'}));
+        setCharacters(r.loadLibrary())}).catch(()=>{});
       setMemory(m=>addNote(m,'পছন্দের ক্যারেক্টার বাছাই করেছেন (নম্বর '+cand.no+')','পছন্দ','ক্যারেক্টার লাইব্রেরি'));}
     else{setBgLib(prev=>[item,...prev].slice(0,20));
       setMemory(m=>addNote(m,'পছন্দের ব্যাকগ্রাউন্ড বাছাই করেছেন (নম্বর '+cand.no+')','পছন্দ','ব্যাকগ্রাউন্ড লাইব্রেরি'));}
@@ -883,6 +891,12 @@ export default function App(){
       <Studio command={studioCmd}
         onProjectsChange={ps=>setStudioProjects(
           mergeProjects(ps,studioProjects))}/></React.Suspense>}
+    {view==='characters'&&<React.Suspense fallback={<main className="panel"><p>🎭 ক্যারেক্টার লাইব্রেরি খুলছে…</p></main>}>
+      <Characters onChange={setCharacters}
+        onUse={c=>{setCharLib(prev=>[{name:c.name,url:c.img},
+          ...prev.filter(x=>x.name!==c.name)].slice(0,20));
+          setInput('"'+c.name+'" ক্যারেক্টার দিয়ে ২ মিনিটের ভিডিও বানাও');
+          setView('chat')}}/></React.Suspense>}
     {view==='composio'&&<React.Suspense fallback={<main className="panel"><p>🔌 Composio খুলছে…</p></main>}>
       <Composio onAsk={t=>{setGoal(t);setView('agent')}}/></React.Suspense>}
     {view==='tools'&&<React.Suspense fallback={<main className="panel"><p>🧰 টুলস খুলছে…</p></main>}>

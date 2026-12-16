@@ -1,8 +1,8 @@
 // In-app update (v3.3): checks version.json in the GitHub repo.
 // Same package + same signing key => new APK installs OVER the old one,
 // chats/memory/settings all stay. Never delete the app to update.
-export const APP_VERSION='4.4.0';
-export const APP_VERSION_CODE=23;
+export const APP_VERSION='4.5.0';
+export const APP_VERSION_CODE=24;
 export const VERSION_URL='https://raw.githubusercontent.com/mdirfanahmedrabbe-design/ai-chat-board/main/version.json';
 
 export function cmpVersion(a,b){
