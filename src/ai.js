@@ -16,7 +16,7 @@ export async function serverProviders(){
 async function callServer(provider,model,messages,system){
   const r=await fetch(LLM_PROXY+'/chat',{method:'POST',
     headers:{authorization:`Bearer ${APP_KEY}`,'content-type':'application/json'},
-    body:JSON.stringify({provider,model,messages,system:system||BASE_SYSTEM}),signal:AbortSignal.timeout(90000)});
+    body:JSON.stringify({provider,model,messages,system:system||BASE_SYSTEM}),signal:AbortSignal.timeout(45000)});
   const b=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(new Error(b?.error||`HTTP ${r.status}`),{status:r.status});
   if(!b.text)throw new Error('খালি উত্তর'); return b.text;
@@ -103,19 +103,20 @@ export async function askRaw(messages,{choice='auto',keys={},onStatus,onSwitch,s
         run:()=>pid==='gemini'?callGemini(model,messages,k,system):callOpenAI(p.url,model,messages,k,system)})));
   }
   const t0=Date.now();
+  let last=null, prevFailed=null;
   // Superfast: short chat questions race top-2 free models, first answer wins.
   const lastUser=[...messages].reverse().find(m=>m.role==='user')?.content||'';
-  if(!noRace&&choice==='auto'&&String(lastUser).length<300&&attempts.length>1){
-    const racers=attempts.slice(0,2);
+  if(!noRace&&choice==='auto'&&String(lastUser).length<2000&&attempts.length>1){
+    const racers=attempts.slice(0,3);
     racers.forEach(a=>onStatus?.(a.id,'trying'));
     try{
-      const win=await Promise.any(racers.map(async a=>({text:await a.run(),by:a.label,id:a.id})));
+      const win=await Promise.any(racers.map(async a=>{try{return {text:await a.run(),by:a.label,id:a.id}}catch(e){a.failed=true;last=e;throw e}}));
       onStatus?.(win.id,'healthy');
       return {...win,ms:Date.now()-t0,raced:true};
     }catch{/* both failed: fall through to full rotation */}
   }
-  let last=null, prevFailed=null;
   for(const a of attempts){
+    if(a.failed)continue;
     try{
       if(prevFailed)onSwitch?.(prevFailed,a.label);
       onStatus?.(a.id,'trying'); const text=await a.run(); onStatus?.(a.id,'healthy');
