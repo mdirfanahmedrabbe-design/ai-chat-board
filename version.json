@@ -1,8 +1,8 @@
 {
-  "version": "4.6.0",
-  "versionCode": 25,
-  "apkUrl": "https://muse.ai/files/1436121959575322/1673138073818374/ic11spj2x73evnrkwgktjczq/ai-chat-board-v4.6.apk",
-  "notes_bn": "FRAME GYAN কৌশল শেখানো হয়েছে: লেয়ার অর্ডার, walk cycle-এর contact/down/passing/up, মুখ ঘোরানো, মাটি খোঁড়া, লাফ ও পানি ছিটা, মাছ লাফ, শ্বাসের মুভমেন্ট — এজেন্টরা প্রতি সেকেন্ডের বিটে ব্যবহার করবে। ট্রেনিং পাঠ এখন ৯৩টা।",
+  "version": "4.7.0",
+  "versionCode": 26,
+  "apkUrl": "https://muse.ai/files/1436121959575322/1516722647098986/76lb5skqyhmgoojxi1sk0ber/ai-chat-board-v4.7.apk",
+  "notes_bn": "ক্যারেক্টার প্রিভিউর সাদা বাক্স সমস্যা ঠিক: ব্যাকগ্রাউন্ড flood-fill করে সরানো, alpha-mask অংশ, যাচাই ব্যর্থ হলে পুরো ছবির হালকা নড়াচড়া — সাদা আয়তক্ষেত্র আর নয়। পুরনো সেভ করা ক্যারেক্টার নিজে আবার প্রসেস হবে।",
   "releasedAt": "2026-12-16",
   "package": "com.hafijur.aichatboard"
 }
